@@ -51,7 +51,22 @@ const srv=http.createServer((req,res)=>{
     await page.click('#furnitureList .furnitureitem');
     assert.match(await page.$eval('#selectionLabel',e=>e.textContent),/Appearance 2/);
     assert(await page.$eval('#orientationButtons button',e=>e.disabled));
+    await page.evaluate(()=>{
+      const a=window.pzOnlineDecorationTool;
+      a.map.setStack(0,3,3,['floors_test_0','furniture_test_0']);
+      a.editor.setTool('stack');a.editor.onStackCandidates(a.editor.candidatesAt({x:3,y:3},true),{x:3,y:3});
+    });
+    assert.equal(await page.$eval('#stackDialog',e=>e.open),true);
+    assert.match(await page.$eval('#stackChoices .stackRow:first-child small',e=>e.textContent),/furniture_test_0/);
+    await page.click('#stackChoices .stackRow:first-child button:last-child');
+    assert.match(await page.$eval('#stackChoices .stackRow:first-child small',e=>e.textContent),/floors_test_0/);
+    await page.click('#stackCloseBtn');
+    await page.click('#undoBtn');
+    assert.equal(await page.evaluate(()=>window.pzOnlineDecorationTool.editor.candidatesAt({x:3,y:3},true)[0].name),'furniture_test_0');
+    await page.click('#redoBtn');
+    assert.equal(await page.evaluate(()=>window.pzOnlineDecorationTool.editor.candidatesAt({x:3,y:3},true)[0].name),'floors_test_0');
+    await page.evaluate(()=>{const a=window.pzOnlineDecorationTool;const data=a.map.toJSON();a.validateProjectData(data);const malformed={...data,stackOrders:[['0:999:999',['x']]]};let rejected=false;try{a.validateProjectData(malformed)}catch{rejected=true}if(!rejected)throw Error('Malformed order was accepted');});
     assert.equal(errors.length,0,errors.join('\n'));
-    console.log('PASS: Chromium WebGL startup, Building filters, sticky search, pagination, search, selection, unavailable appearances');
+    console.log('PASS: Chromium WebGL startup, Building filters, sticky search, pagination, search, selection, unavailable appearances, stack modal, Undo/Redo, JSON validation');
   }finally{if(browser)await browser.close();srv.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

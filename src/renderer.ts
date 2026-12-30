@@ -106,7 +106,7 @@ namespace PZODT {
 
     private chunkKey(z:number,cx:number,cy:number){return`${z}:${cx}:${cy}`;}
     invalidateCell(z:number,x:number,y:number){const cx=Math.floor(x/SPATIAL_CHUNK_SIZE),cy=Math.floor(y/SPATIAL_CHUNK_SIZE),k=this.chunkKey(z,cx,cy);this.dirtyChunks.add(k);this.request();}
-    invalidateChanges(changes:EditChange[]){for(const ch of changes)this.invalidateCell(ch.kind==='base'?ch.z:(this.map().layers.find(l=>l.id===ch.layerId)?.level??this.map().currentLevel),ch.x,ch.y);}
+    invalidateChanges(changes:EditChange[]){for(const ch of changes)this.invalidateCell(ch.kind!=='layer'?ch.z:(this.map().layers.find(l=>l.id===ch.layerId)?.level??this.map().currentLevel),ch.x,ch.y);}
     invalidateAllGeometry(){for(const c of this.chunkCache.values())if(c.buffer)this.gl.deleteBuffer(c.buffer);this.chunkCache.clear();this.dirtyChunks.clear();this.cachedBatchCount=0;this.request();}
     mapReplaced(){this.dynamicWallCells.clear();this.invalidateAllGeometry();}
 
@@ -125,15 +125,12 @@ namespace PZODT {
     private buildChunk(z:number,cx:number,cy:number,key:string):ChunkCache{
       const m=this.map(),old=this.chunkCache.get(key),originX=Number.parseInt(m.properties['pzodt.worldOriginX']??'0',10)||0,originY=Number.parseInt(m.properties['pzodt.worldOriginY']??'0',10)||0;if(old?.buffer)this.gl.deleteBuffer(old.buffer);if(old)this.cachedBatchCount-=old.segments.length;
       const x0=cx*SPATIAL_CHUNK_SIZE,y0=cy*SPATIAL_CHUNK_SIZE,x1=Math.min(m.width,x0+SPATIAL_CHUNK_SIZE),y1=Math.min(m.height,y0+SPATIAL_CHUNK_SIZE),cmds:BuildCommand[]=[];
-      const base=m.baseStacks.get(z);
+      const layers=m.layers.filter(l=>l.level===z);
       for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
-        const k=m.key(x,y),stack=base?.get(k);if(stack)for(let i=0;i<stack.length;i++){const n=stack[i],category=this.classify(n);if((category==='Wall'||category==='Doors & Windows')&&this.dynamicWallCells.has(`${z}:${x}:${y}`))continue;const a=this.assets.resolveAsset(n,originX+x,originY+y);if(!a)continue;cmds.push({a,x,y,order:this.order(z,x,y,i),diag:x+y,ownerId:'base',category,lift:0,height:0});}
-      }
-      for(let li=0;li<m.layers.length;li++){
-        const l=m.layers[li];if(l.level!==z)continue;
-        for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
-          const n=l.get(x,y,m.width);if(!n)continue;const category=this.classify(n);if((category==='Wall'||category==='Doors & Windows')&&this.dynamicWallCells.has(`${z}:${x}:${y}`))continue;const a=this.assets.resolveAsset(n,originX+x,originY+y);if(!a)continue;cmds.push({a,x,y,order:this.order(z,x,y,1000+li),diag:x+y,ownerId:l.id,category,lift:0,height:l.placementHeight(x,y,m.width)});
-        }
+        const entries=m.cellEntries(z,x,y,this.classify,layers);
+        for(let i=0;i<entries.length;i++){const e=entries[i];if(this.dynamicWallCells.has(sceneSpriteKey(z,x,y,e.entryId)))continue;
+          const a=this.assets.resolveAsset(e.name,originX+x,originY+y);if(!a)continue;
+          cmds.push({a,x,y,order:this.order(z,x,y,9000*i/(entries.length+1)),diag:x+y,ownerId:e.targetId,category:e.category,lift:0,height:e.placementHeight});}
       }
       cmds.sort((a,b)=>a.order-b.order);
       for(const d of cmds)d.lift=d.ownerId==='base'?0:this.placementLift(d.a,d.height);

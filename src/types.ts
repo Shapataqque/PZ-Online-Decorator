@@ -14,7 +14,7 @@ namespace PZODT {
   export function normalizeSearchText(value:string):string{return String(value??'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/([a-z0-9])([A-Z])/g,'$1 $2').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();}
   export function searchAliases(token:string):readonly string[]{return SEARCH_SYNONYMS[token]??[];}
   export function searchMatches(text:string,query:string):boolean{const hay=normalizeSearchText(text),tokens=normalizeSearchText(query).split(' ').filter(Boolean);return tokens.every(t=>hay.includes(t)||(SEARCH_SYNONYMS[t]??[]).some(s=>hay.includes(s)));}
-  export type ToolName='pencil'|'eraser'|'rect'|'picker'|'pan'|'debug'|'furniture';
+  export type ToolName='pencil'|'eraser'|'rect'|'picker'|'pan'|'debug'|'furniture'|'stack';
   export type GraphicsQuality='low'|'medium'|'high';
   export type ViewCategory='Floor'|'Wall'|'Doors & Windows'|'Furniture'|'Roof'|'Grime'|'Decor / Overlay'|'Roads & Ground'|'Vegetation'|'Fences & Railings'|'Exterior'|'Other';
   export const VIEW_CATEGORIES:ViewCategory[]=['Floor','Wall','Doors & Windows','Furniture','Roof','Grime','Decor / Overlay','Roads & Ground','Vegetation','Fences & Railings','Exterior','Other'];
@@ -48,10 +48,14 @@ namespace PZODT {
   export interface TileSurfaceInfo{surface:number;itemHeight:number;isSurfaceOffset:boolean;isTable:boolean;isTableTop:boolean;}
   export interface PlacementHeightPreset{label:string;height:number;count:number;}
   export interface PlacementGhostCell{x:number;y:number;z:number;name:string;valid:boolean;height?:number;}
-  export interface PickCandidate{name:string;targetId:string;sourceLabel:string;category:ViewCategory;z:number;x:number;y:number;placementHeight?:number;stackIndex?:number;}
+  export interface PickCandidate{entryId?:string;name:string;targetId:string;sourceLabel:string;category:ViewCategory;z:number;x:number;y:number;placementHeight?:number;stackIndex?:number;}
   export interface BaseStackChange{kind:'base';z:number;x:number;y:number;before:string[];after:string[];}
   export interface LayerCellChange{kind:'layer';layerId:string;x:number;y:number;before:string|null;after:string|null;beforeHeight?:number;afterHeight?:number;}
-  export type EditChange=BaseStackChange|LayerCellChange;
+  export interface StackOrderChange{kind:'order';z:number;x:number;y:number;before:string[]|null;after:string[]|null;}
+  export type EditChange=BaseStackChange|LayerCellChange|StackOrderChange;
+  export interface SceneEntry{entryId:string;name:string;targetId:string;sourceLabel:string;category:ViewCategory;placementHeight:number;stackIndex?:number;}
+  export function sceneSpriteKey(z:number,x:number,y:number,id:string){return `${z}:${x}:${y}:${id}`;}
+  export function canonicalSprite(name:string):string{return name.toLowerCase().replace(/_0*(\d+)$/,(_,n)=>'_'+Number(n));}
 }
 
 namespace PZODT {

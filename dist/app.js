@@ -19,6 +19,10 @@ var PZODT;
     PZODT.tileCatalogId = tileCatalogId;
     PZODT.BUILDING_CATALOG_CATEGORIES = ['Walls', 'Doors', 'Windows', 'Floors', 'Stairs', 'Roofs', 'Ceilings'];
     PZODT.TILE_CATALOG_CATEGORIES = [...PZODT.BUILDING_CATALOG_CATEGORIES, 'Furniture', 'Decor / Overlay', 'Grime', 'Roads & Ground', 'Vegetation', 'Fences & Railings', 'Exterior', 'Other'];
+    function sceneSpriteKey(z, x, y, id) { return `${z}:${x}:${y}:${id}`; }
+    PZODT.sceneSpriteKey = sceneSpriteKey;
+    function canonicalSprite(name) { return name.toLowerCase().replace(/_0*(\d+)$/, (_, n) => '_' + Number(n)); }
+    PZODT.canonicalSprite = canonicalSprite;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
@@ -66,6 +70,7 @@ var PZODT;
             this.baseStacks = new Map();
             this.layers = [];
             this.activeTarget = 'base';
+            this.stackOrders = new Map();
             this.width = w;
             this.height = h;
         }
@@ -88,19 +93,49 @@ var PZODT;
         maxLevel() { return Math.max(0, ...this.levels()); }
         minLevel() { return Math.min(0, ...this.levels()); }
         activeLayer() { return this.layers.find(l => l.id === this.activeTarget) ?? null; }
-        addLayer(name, level = this.currentLevel, category = 'Custom') { const l = new UserLayerModel(name, level, category); this.layers.push(l); return l; }
+        addLayer(name, level = this.currentLevel, category = 'Custom') { const l = new UserLayerModel(name, level, category); while (this.layers.some(q => q.id === l.id))
+            l.id = uid('layer'); this.layers.push(l); return l; }
         deleteLayer(id) { this.layers = this.layers.filter(l => l.id !== id); if (this.activeTarget === id)
             this.activeTarget = 'base'; }
         moveLayer(id, d) { const i = this.layers.findIndex(l => l.id === id); if (i < 0)
             return; const j = Math.max(0, Math.min(this.layers.length - 1, i + d)); const [x] = this.layers.splice(i, 1); this.layers.splice(j, 0, x); }
-        findStackLayer(category, level, cells, create = true, preferTop = false) { const candidates = this.layers.filter(l => l.level === level && l.category === category), ordered = preferTop ? [...candidates].reverse() : candidates; for (const l of ordered)
+        findStackLayer(category, level, cells, create = true, preferTop = false) { const candidates = this.layers.filter(l => l.level === level && l.category === category), lastOccupied = preferTop ? candidates.reduce((last, l, i) => cells.some(c => !!l.get(c.x, c.y, this.width)) ? i : last, -1) : -1, ordered = preferTop ? candidates.slice(lastOccupied + 1).reverse() : candidates; for (const l of ordered)
             if (cells.every(c => !l.get(c.x, c.y, this.width)))
                 return l; if (!create)
             return null; let n = 1; let name = category; while (this.layers.some(l => l.level === level && l.name === name)) {
             n++;
             name = `${category} ${n}`;
         } return this.addLayer(name, level, category); }
-        toJSON() { return { format: 'PZOnlineDecorationTool', version: 4, width: this.width, height: this.height, tileWidth: this.tileWidth, tileHeight: this.tileHeight, cellsPerLevelY: this.cellsPerLevelY, currentLevel: this.currentLevel, properties: this.properties, roomRegions: this.roomRegions.map(r => ({ id: r.id, name: r.name, level: r.level, buildingIndex: r.buildingIndex, rects: r.rects.map(q => ({ ...q })) })), baseVisible: this.baseVisible, baseOpacity: this.baseOpacity, baseLocked: this.baseLocked, activeTarget: this.activeTarget, baseStacks: [...this.baseStacks].map(([z, m]) => [z, [...m]]), layers: this.layers.map(l => ({ id: l.id, name: l.name, level: l.level, visible: l.visible, opacity: l.opacity, locked: l.locked, category: l.category, cells: [...l.cells], placementHeights: [...l.placementHeights] })) }; }
+        cellEntries(z, x, y, classify, levelLayers = this.layers.filter(l => l.level === z)) {
+            const occurrences = new Map(), base = this.stack(z, x, y).map((name, i) => { const id = PZODT.canonicalSprite(name), n = occurrences.get(id) ?? 0; occurrences.set(id, n + 1); return { entryId: 'b:' + JSON.stringify([id, n]), name, targetId: 'base', sourceLabel: `Imported Base · stack ${i + 1}`, category: classify(name), placementHeight: 0, stackIndex: i }; });
+            const added = [];
+            for (const l of levelLayers) {
+                const name = l.get(x, y, this.width);
+                if (name)
+                    added.push({ entryId: 'l:' + JSON.stringify([l.id, PZODT.canonicalSprite(name)]), name, targetId: l.id, sourceLabel: l.name, category: classify(name), placementHeight: l.placementHeight(x, y, this.width) });
+            }
+            const ground = (e) => e.category === 'Floor' || e.category === 'Roads & Ground', wall = (e) => e.category === 'Wall' || e.category === 'Doors & Windows';
+            let g = 0;
+            while (g < base.length && ground(base[g]))
+                g++;
+            let w = g;
+            while (w < base.length && wall(base[w]))
+                w++;
+            const groundAdded = added.filter(ground), wallAdded = added.filter(wall), other = added.filter(e => !ground(e) && !wall(e)).sort((a, b) => a.placementHeight - b.placementHeight);
+            const entries = [...base.slice(0, g), ...groundAdded, ...base.slice(g, w), ...wallAdded, ...base.slice(w), ...other];
+            const manual = this.stackOrders.get(`${z}:${x}:${y}`);
+            if (!manual)
+                return entries;
+            const byId = new Map(entries.map(e => [e.entryId, e])), ordered = manual.map(id => byId.get(id)).filter((e) => !!e), ids = new Set(ordered.map(e => e.entryId));
+            let index = 0;
+            return entries.map(e => ids.has(e.entryId) ? ordered[index++] : e);
+        }
+        getStackOrder(z, x, y) { return this.stackOrders.get(`${z}:${x}:${y}`)?.slice() ?? null; }
+        setStackOrder(z, x, y, ids) { const key = `${z}:${x}:${y}`; if (ids?.length)
+            this.stackOrders.set(key, [...new Set(ids)]);
+        else
+            this.stackOrders.delete(key); }
+        toJSON() { return { format: 'PZOnlineDecorationTool', version: 5, stackOrders: [...this.stackOrders], width: this.width, height: this.height, tileWidth: this.tileWidth, tileHeight: this.tileHeight, cellsPerLevelY: this.cellsPerLevelY, currentLevel: this.currentLevel, properties: this.properties, roomRegions: this.roomRegions.map(r => ({ id: r.id, name: r.name, level: r.level, buildingIndex: r.buildingIndex, rects: r.rects.map(q => ({ ...q })) })), baseVisible: this.baseVisible, baseOpacity: this.baseOpacity, baseLocked: this.baseLocked, activeTarget: this.activeTarget, baseStacks: [...this.baseStacks].map(([z, m]) => [z, [...m]]), layers: this.layers.map(l => ({ id: l.id, name: l.name, level: l.level, visible: l.visible, opacity: l.opacity, locked: l.locked, category: l.category, cells: [...l.cells], placementHeights: [...l.placementHeights] })) }; }
         static fromJSON(o) {
             const width = Math.max(1, Math.min(600, Math.trunc(Number(o.width) || 64)));
             const height = Math.max(1, Math.min(600, Math.trunc(Number(o.height) || 64)));
@@ -163,8 +198,8 @@ var PZODT;
                 const category = PZODT.VIEW_CATEGORIES.includes(q.category) ? q.category : 'Custom';
                 const l = new UserLayerModel(name, level, category);
                 let id = typeof q.id === 'string' && q.id.length <= 128 ? q.id : l.id;
-                if (ids.has(id))
-                    id = l.id;
+                while (ids.has(id))
+                    id = uid('layer');
                 ids.add(id);
                 l.id = id;
                 l.visible = true;
@@ -184,6 +219,15 @@ var PZODT;
                 }
                 m.layers.push(l);
             }
+            if (Array.isArray(o.stackOrders))
+                for (const [key, refs] of o.stackOrders) {
+                    if (typeof key !== 'string' || !Array.isArray(refs))
+                        continue;
+                    const [z, x, y] = key.split(':').map(Number);
+                    if (![z, x, y].every(Number.isInteger) || z < -64 || z > 64 || x < 0 || y < 0 || x >= width || y >= height)
+                        continue;
+                    m.setStackOrder(z, x, y, refs.filter((r) => typeof r === 'string'));
+                }
             return m;
         }
     }
@@ -198,7 +242,9 @@ var PZODT;
             return; this.undoStack.push(c); if (this.undoStack.length > this.limit)
             this.undoStack.shift(); this.redoStack = []; }
         apply(map, c, reverse) { for (const ch of (reverse ? [...c].reverse() : c)) {
-            if (ch.kind === 'base')
+            if (ch.kind === 'order')
+                map.setStackOrder(ch.z, ch.x, ch.y, reverse ? ch.before : ch.after);
+            else if (ch.kind === 'base')
                 map.setStack(ch.z, ch.x, ch.y, reverse ? ch.before : ch.after);
             else {
                 const l = map.layers.find(x => x.id === ch.layerId);
@@ -742,6 +788,103 @@ var PZODT;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
+    function structuralEdges(properties) {
+        const edges = new Set();
+        for (const [key, value] of Object.entries(properties)) {
+            if (/^(false|0|no|off)$/i.test(String(value).trim()))
+                continue;
+            const m = key.match(/^(?:wall|doorwall|door|windowwall|window|cut|collide)(NW|SE|N|E|S|W)(?:trans)?$/i);
+            if (m)
+                for (const d of m[1].toUpperCase())
+                    edges.add(d);
+        }
+        return edges;
+    }
+    PZODT.structuralEdges = structuralEdges;
+    function roomOccluders(map, p, classify, edgeFor, memo) {
+        const result = new Set(), z = map.currentLevel, valid = (x, y) => x >= 0 && y >= 0 && x < map.width && y < map.height;
+        if (!valid(p.x, p.y))
+            return result;
+        const cacheKey = `${z}:${p.x}:${p.y}`, cached = memo?.get(cacheKey);
+        if (cached)
+            return cached;
+        if (!map.baseStacks.get(z)?.size && !map.layers.some(l => l.level === z && l.cells.size))
+            return result;
+        const layers = map.layers.filter(l => l.level === z), cache = new Map();
+        const walls = (x, y) => { if (!valid(x, y))
+            return []; const k = map.key(x, y); let rows = cache.get(k); if (!rows) {
+            rows = map.cellEntries(z, x, y, classify, layers).filter(e => e.category === 'Wall' || e.category === 'Doors & Windows').map(entry => ({ entry, edges: edgeFor(entry.name) }));
+            cache.set(k, rows);
+        } return rows; };
+        const directions = [[1, 0, 'E', 'W'], [0, 1, 'S', 'N'], [-1, 0, 'W', 'E'], [0, -1, 'N', 'S']];
+        const visited = new Set(), queue = [p];
+        visited.add(map.key(p.x, p.y));
+        let enclosed = true;
+        for (let i = 0; i < queue.length && enclosed; i++) {
+            const { x, y } = queue[i];
+            for (const [dx, dy, side, opposite] of directions) {
+                const nx = x + dx, ny = y + dy;
+                if (walls(x, y).some(w => w.edges.has(side)) || walls(nx, ny).some(w => w.edges.has(opposite)))
+                    continue;
+                if (!valid(nx, ny)) {
+                    enclosed = false;
+                    break;
+                }
+                const k = map.key(nx, ny);
+                if (!visited.has(k)) {
+                    visited.add(k);
+                    queue.push({ x: nx, y: ny });
+                    if (queue.length > 4096) {
+                        enclosed = false;
+                        break;
+                    }
+                }
+            }
+        }
+        const room = map.roomRegions.filter(r => r.level === z && r.rects.some(q => p.x >= q.x && p.x < q.x + q.w && p.y >= q.y && p.y < q.y + q.h)).sort((a, b) => a.rects.reduce((n, q) => n + q.w * q.h, 0) - b.rects.reduce((n, q) => n + q.w * q.h, 0))[0];
+        if (enclosed && room && queue.some(q => !room.rects.some(r => q.x >= r.x && q.x < r.x + r.w && q.y >= r.y && q.y < r.y + r.h)))
+            enclosed = false;
+        if (!enclosed && !room) {
+            memo?.set(cacheKey, result);
+            return result;
+        }
+        const inside = (x, y) => valid(x, y) && (enclosed ? visited.has(map.key(x, y)) : !!room?.rects.some(q => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h));
+        const boundary = (x, y) => { for (const [dx, dy, side, opposite] of directions.slice(0, 2)) {
+            const nx = x + dx, ny = y + dy;
+            if (inside(nx, ny))
+                continue;
+            const a = walls(x, y), b = walls(nx, ny);
+            for (const w of a)
+                if (w.edges.has(side))
+                    result.add(PZODT.sceneSpriteKey(z, x, y, w.entry.entryId));
+            for (const w of b)
+                if (w.edges.has(opposite) || (!enclosed && w.edges.size === 0))
+                    result.add(PZODT.sceneSpriteKey(z, nx, ny, w.entry.entryId));
+        } };
+        if (enclosed) {
+            for (const q of queue)
+                boundary(q.x, q.y);
+        }
+        else if (room) {
+            for (const r of room.rects) {
+                for (let y = r.y; y < r.y + r.h; y++)
+                    boundary(r.x + r.w - 1, y);
+                for (let x = r.x; x < r.x + r.w; x++)
+                    boundary(x, r.y + r.h - 1);
+            }
+        }
+        if (enclosed) {
+            for (const q of queue)
+                memo?.set(`${z}:${q.x}:${q.y}`, result);
+        }
+        else
+            memo?.set(cacheKey, result);
+        return result;
+    }
+    PZODT.roomOccluders = roomOccluders;
+})(PZODT || (PZODT = {}));
+var PZODT;
+(function (PZODT) {
     const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
     function tileCategory(name, tags, properties, view) {
         if (view === 'Grime' || view === 'Decor / Overlay')
@@ -814,6 +957,7 @@ var PZODT;
             this.tileRows = null;
             this.indexedCatalog = null;
             this.byDef = new Map();
+            this.alternativeCache = new Map();
             this.lastFurniture = null;
             this.lastTiles = null;
             for (let gi = 0; gi < this.catalog.groups.length; gi++) {
@@ -848,8 +992,44 @@ var PZODT;
                     counts.set(name, (counts.get(name) ?? 0) + 1);
             } const best = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0]; if (best)
             return best; const group = (g?.label ?? 'Furniture').replace(/^Location\s*-\s*/i, '').replace(/\s*-\s*/g, ' · '); return `${group} #${d.index}`; }
-        invalidateSearch() { this.furnitureRows = null; this.tileRows = null; this.lastFurniture = null; this.lastTiles = null; this.byDef.clear(); }
+        invalidateSearch() { this.alternativeCache.clear(); this.furnitureRows = null; this.tileRows = null; this.lastFurniture = null; this.lastTiles = null; this.byDef.clear(); }
         appearanceAvailable(entry) { return entry.cells.length > 0 && entry.cells.every(c => !!this.assets.asset(c[2])); }
+        tileLabel(name) { const label = this.tileDefs.displayName(name); if (label !== name)
+            return label; const p = PZODT.parseTileName(name); return p.tilesetName.replace(/_/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase()) + ' · #' + p.tileIndex; }
+        rawAlternatives(name) { const key = PZODT.canonicalSprite(name), cached = this.alternativeCache.get(key); if (cached)
+            return cached; const result = this.computeRawAlternatives(name); this.alternativeCache.set(key, result); if (result.length > 1)
+            for (const n of result)
+                this.alternativeCache.set(PZODT.canonicalSprite(n), result); return result; }
+        computeRawAlternatives(name) {
+            const matches = this.matchesTile(name, false), defs = [...new Set(matches.map(m => m.def))];
+            if (defs.length === 1 && defs[0].entries.every(e => e.cells.length === 1)) {
+                const names = defs[0].entries.filter(e => this.appearanceAvailable(e)).map(e => e.cells[0][2]);
+                return [...new Map(names.map(n => [PZODT.canonicalSprite(n), n])).values()];
+            }
+            if (defs.length)
+                return [name];
+            const meta = (n) => {
+                const props = this.tileDefs.properties(n), val = (key) => Object.entries(props).find(([k]) => k.toLowerCase() === key)?.[1]?.trim() ?? '', edge = PZODT.structuralEdges(props), facing = val('facing').toUpperCase() || (edge.size === 1 ? [...edge][0] : ''), group = val('groupname'), custom = val('customname');
+                return custom && /^[NESW]$/.test(facing) ? { key: group.toLowerCase() + '|' + custom.toLowerCase(), facing } : null;
+            };
+            const source = meta(name);
+            if (!source)
+                return [name];
+            const set = PZODT.parseTileName(name).tilesetName.toLowerCase(), byFacing = new Map();
+            for (const asset of this.assets.catalogAssets()) {
+                if (asset.tilesetName.toLowerCase() !== set)
+                    continue;
+                const m = meta(asset.name);
+                if (!m || m.key !== source.key)
+                    continue;
+                if (byFacing.has(m.facing) && PZODT.canonicalSprite(byFacing.get(m.facing)) !== PZODT.canonicalSprite(asset.name))
+                    return [name];
+                byFacing.set(m.facing, asset.name);
+            }
+            if (!byFacing.has(source.facing))
+                return [name];
+            return ['N', 'E', 'S', 'W'].map(d => byFacing.get(d)).filter((v) => !!v);
+        }
         availableOrientations(def) { return def.entries.filter(e => this.appearanceAvailable(e)).map(e => e.orient); }
         furnitureIndex() {
             if (this.furnitureRows && this.indexedCatalog === this.catalog)
@@ -889,7 +1069,7 @@ var PZODT;
                 return this.tileRows;
             const rows = [];
             for (const asset of this.assets.catalogAssets()) {
-                const id = PZODT.tileCatalogId(asset.tilesetName, asset.tileIndex), name = this.tileDefs.displayName(asset.name), tags = this.tileDefs.buildingCategories(asset.name);
+                const id = PZODT.tileCatalogId(asset.tilesetName, asset.tileIndex), name = this.tileLabel(asset.name), tags = this.tileDefs.buildingCategories(asset.name);
                 const view = this.tileDefs.classify(asset.name, this.furnitureTiles, this.viewCategoryOverride(asset.name)), category = tileCategory(asset.name, tags, this.tileDefs.properties(asset.name), view);
                 const hit = { id, asset, name, category, tags };
                 rows.push({ hit, doc: PZODT.catalogDocument(name, [category, ...tags, view].join(' '), asset.name + ' ' + asset.tilesetName + ' ' + id, this.tileDefs.searchText(asset.name)) });
@@ -1583,7 +1763,7 @@ var PZODT;
         chunkKey(z, cx, cy) { return `${z}:${cx}:${cy}`; }
         invalidateCell(z, x, y) { const cx = Math.floor(x / SPATIAL_CHUNK_SIZE), cy = Math.floor(y / SPATIAL_CHUNK_SIZE), k = this.chunkKey(z, cx, cy); this.dirtyChunks.add(k); this.request(); }
         invalidateChanges(changes) { for (const ch of changes)
-            this.invalidateCell(ch.kind === 'base' ? ch.z : (this.map().layers.find(l => l.id === ch.layerId)?.level ?? this.map().currentLevel), ch.x, ch.y); }
+            this.invalidateCell(ch.kind !== 'layer' ? ch.z : (this.map().layers.find(l => l.id === ch.layerId)?.level ?? this.map().currentLevel), ch.x, ch.y); }
         invalidateAllGeometry() { for (const c of this.chunkCache.values())
             if (c.buffer)
                 this.gl.deleteBuffer(c.buffer); this.chunkCache.clear(); this.dirtyChunks.clear(); this.cachedBatchCount = 0; this.request(); }
@@ -1616,39 +1796,20 @@ var PZODT;
             if (old)
                 this.cachedBatchCount -= old.segments.length;
             const x0 = cx * SPATIAL_CHUNK_SIZE, y0 = cy * SPATIAL_CHUNK_SIZE, x1 = Math.min(m.width, x0 + SPATIAL_CHUNK_SIZE), y1 = Math.min(m.height, y0 + SPATIAL_CHUNK_SIZE), cmds = [];
-            const base = m.baseStacks.get(z);
+            const layers = m.layers.filter(l => l.level === z);
             for (let y = y0; y < y1; y++)
                 for (let x = x0; x < x1; x++) {
-                    const k = m.key(x, y), stack = base?.get(k);
-                    if (stack)
-                        for (let i = 0; i < stack.length; i++) {
-                            const n = stack[i], category = this.classify(n);
-                            if ((category === 'Wall' || category === 'Doors & Windows') && this.dynamicWallCells.has(`${z}:${x}:${y}`))
-                                continue;
-                            const a = this.assets.resolveAsset(n, originX + x, originY + y);
-                            if (!a)
-                                continue;
-                            cmds.push({ a, x, y, order: this.order(z, x, y, i), diag: x + y, ownerId: 'base', category, lift: 0, height: 0 });
-                        }
-                }
-            for (let li = 0; li < m.layers.length; li++) {
-                const l = m.layers[li];
-                if (l.level !== z)
-                    continue;
-                for (let y = y0; y < y1; y++)
-                    for (let x = x0; x < x1; x++) {
-                        const n = l.get(x, y, m.width);
-                        if (!n)
+                    const entries = m.cellEntries(z, x, y, this.classify, layers);
+                    for (let i = 0; i < entries.length; i++) {
+                        const e = entries[i];
+                        if (this.dynamicWallCells.has(PZODT.sceneSpriteKey(z, x, y, e.entryId)))
                             continue;
-                        const category = this.classify(n);
-                        if ((category === 'Wall' || category === 'Doors & Windows') && this.dynamicWallCells.has(`${z}:${x}:${y}`))
-                            continue;
-                        const a = this.assets.resolveAsset(n, originX + x, originY + y);
+                        const a = this.assets.resolveAsset(e.name, originX + x, originY + y);
                         if (!a)
                             continue;
-                        cmds.push({ a, x, y, order: this.order(z, x, y, 1000 + li), diag: x + y, ownerId: l.id, category, lift: 0, height: l.placementHeight(x, y, m.width) });
+                        cmds.push({ a, x, y, order: this.order(z, x, y, 9000 * i / (entries.length + 1)), diag: x + y, ownerId: e.targetId, category: e.category, lift: 0, height: e.placementHeight });
                     }
-            }
+                }
             cmds.sort((a, b) => a.order - b.order);
             for (const d of cmds)
                 d.lift = d.ownerId === 'base' ? 0 : this.placementLift(d.a, d.height);
@@ -1879,6 +2040,7 @@ var PZODT;
             this.onChanged = () => { };
             this.onSelection = () => { };
             this.onPickCandidates = () => { };
+            this.onStackCandidates = () => { };
             this.onDebugCandidates = () => { };
             this.onEraseCandidates = () => { };
             this.bind();
@@ -1908,10 +2070,20 @@ var PZODT;
         }
         clearSelection() { if (!this.selectedAsset && !this.selectedFurniture)
             return; this.selectedAsset = null; this.selectedFurniture = null; this.selectedContext = null; this.placementHeight = 0; this.renderer.clearPlacementGhost(); this.onStatus('Selection cleared.'); this.onSelection(); }
+        selectRawAppearance(name) { if (!this.selectedAsset || !this.catalog.rawAlternatives(this.selectedAsset).some(n => PZODT.canonicalSprite(n) === PZODT.canonicalSprite(name)))
+            return; this.selectedAsset = name; this.refreshPlacementGhost(); this.onSelection(); }
         rotateFurniture(delta = 1) {
             const d = this.selectedFurniture;
-            if (!d)
+            if (!d) {
+                if (!this.selectedAsset)
+                    return;
+                const a = this.catalog.rawAlternatives(this.selectedAsset), i = a.findIndex(n => PZODT.canonicalSprite(n) === PZODT.canonicalSprite(this.selectedAsset));
+                if (a.length > 1)
+                    this.selectRawAppearance(a[(i + delta + a.length) % a.length]);
+                else
+                    this.onStatus('No verified alternative appearance is available.');
                 return;
+            }
             const a = this.catalog.availableOrientations(d);
             if (!a.length) {
                 this.onStatus('No complete appearance is available.');
@@ -1962,6 +2134,14 @@ var PZODT;
             }
             if (this.tool === 'debug') {
                 this.debug(p);
+                return;
+            }
+            if (this.tool === 'stack') {
+                const items = this.candidatesAt(p, true);
+                if (items.length)
+                    this.onStackCandidates(items, p);
+                else
+                    this.onStatus('Nothing to reorder on this cell.');
                 return;
             }
             if (this.tool === 'eraser') {
@@ -2017,7 +2197,7 @@ var PZODT;
             e.preventDefault();
             this.clearSelection();
             return;
-        } const t = e.target, typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); if (typing)
+        } const t = e.target, typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); if (typing || document.querySelector('dialog[open]'))
             return; if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
             e.preventDefault();
             e.shiftKey ? this.redo() : this.undo();
@@ -2026,7 +2206,7 @@ var PZODT;
             e.preventDefault();
             this.redo();
             return;
-        } if (e.key.toLowerCase() === 'r' && this.selectedFurniture) {
+        } if (e.key.toLowerCase() === 'r' && (this.selectedFurniture || this.selectedAsset)) {
             e.preventDefault();
             this.rotateFurniture(e.shiftKey ? -1 : 1);
             return;
@@ -2040,7 +2220,7 @@ var PZODT;
             this.setPlacementHeight(this.placementHeight - 1);
             this.onStatus(`Placement height H${this.placementHeight}.`);
             return;
-        } const k = { '1': 'pencil', '2': 'eraser', '3': 'rect', '4': 'picker', '5': 'pan', '6': 'debug' }; if (k[e.key])
+        } const k = { '1': 'pencil', '2': 'eraser', '3': 'rect', '4': 'picker', '5': 'pan', '6': 'debug', '7': 'stack' }; if (k[e.key])
             this.setTool(k[e.key]); }
         worldPoint(x, y) { const m = this.map(), ox = Number(m.properties['pzodt.worldOriginX']), oy = Number(m.properties['pzodt.worldOriginY']); return { x: (Number.isFinite(ox) ? ox : 0) + x, y: (Number.isFinite(oy) ? oy : 0) + y }; }
         assetAvailable(name, x, y) { const w = this.worldPoint(x, y); return !!this.catalog.assets.resolveAsset(name, w.x, w.y); }
@@ -2078,12 +2258,21 @@ var PZODT;
             }
             this.renderer.clearPlacementGhost();
         }
+        changeOrder(z, x, y, after) { const m = this.map(), before = m.getStackOrder(z, x, y), key = `O:${z}:${x}:${y}`, old = this.changes.get(key); if (JSON.stringify(before) === JSON.stringify(after))
+            return; if (old)
+            old.after = after;
+        else
+            this.changes.set(key, { kind: 'order', z, x, y, before, after }); m.setStackOrder(z, x, y, after); }
         layerChange(l, x, y, after, afterHeight = 0) { const m = this.map(), before = l.get(x, y, m.width), beforeHeight = l.placementHeight(x, y, m.width), key = `L:${l.id}:${x}:${y}`, old = this.changes.get(key), h = Math.max(0, Math.min(128, Math.round(Number(afterHeight) || 0))); if (old) {
             old.after = after;
             old.afterHeight = h;
         }
         else
-            this.changes.set(key, { kind: 'layer', layerId: l.id, x, y, before, after, beforeHeight, afterHeight: h }); l.set(x, y, m.width, after); if (after)
+            this.changes.set(key, { kind: 'layer', layerId: l.id, x, y, before, after, beforeHeight, afterHeight: h }); if (before && before !== after) {
+            const order = m.getStackOrder(l.level, x, y), entry = m.cellEntries(l.level, x, y, this.classifier).find(e => e.targetId === l.id);
+            if (order && entry)
+                this.changeOrder(l.level, x, y, order.filter(id => id !== entry.entryId));
+        } l.set(x, y, m.width, after); if (after)
             l.setPlacementHeight(x, y, m.width, h); this.renderer.invalidateCell(l.level, x, y); }
         baseChange(z, x, y, after) { const m = this.map(), before = [...m.stack(z, x, y)], key = `B:${z}:${x}:${y}`, old = this.changes.get(key); if (old)
             old.after = [...after];
@@ -2096,7 +2285,7 @@ var PZODT;
             if (this.tool === 'pencil')
                 this.strokeCells.add(strokeKey);
             if (this.selectedAsset) {
-                const already = m.layers.some(l => l.level === m.currentLevel && l.get(p.x, p.y, m.width) === this.selectedAsset) || m.stack(m.currentLevel, p.x, p.y).includes(this.selectedAsset);
+                const already = m.layers.some(l => l.level === m.currentLevel && PZODT.canonicalSprite(l.get(p.x, p.y, m.width) ?? '') === PZODT.canonicalSprite(this.selectedAsset) && l.placementHeight(p.x, p.y, m.width) === this.placementHeight) || (this.placementHeight === 0 && m.stack(m.currentLevel, p.x, p.y).some(n => PZODT.canonicalSprite(n) === PZODT.canonicalSprite(this.selectedAsset)));
                 if (!already && this.assetAvailable(this.selectedAsset, p.x, p.y)) {
                     const cat = this.classifier(this.selectedAsset), target = m.findStackLayer(cat, m.currentLevel, [p], true, true);
                     if (target)
@@ -2125,7 +2314,7 @@ var PZODT;
                     const tx = x + dx, ty = y + dy;
                     if (tx < 0 || ty < 0 || tx >= m.width || ty >= m.height || !this.assetAvailable(name, tx, ty))
                         continue;
-                    const already = m.layers.some(l => l.level === m.currentLevel && l.get(tx, ty, m.width) === name) || m.stack(m.currentLevel, tx, ty).includes(name);
+                    const already = m.layers.some(l => l.level === m.currentLevel && PZODT.canonicalSprite(l.get(tx, ty, m.width) ?? '') === PZODT.canonicalSprite(name) && l.placementHeight(tx, ty, m.width) === this.placementHeight) || (this.placementHeight === 0 && m.stack(m.currentLevel, tx, ty).some(n => PZODT.canonicalSprite(n) === PZODT.canonicalSprite(name)));
                     if (already)
                         continue;
                     const target = m.findStackLayer(this.classifier(name), m.currentLevel, [{ x: tx, y: ty }], true, true);
@@ -2135,36 +2324,52 @@ var PZODT;
         }
         else
             return; this.renderer.request(); this.onChanged(); }
-        candidatesAt(p, includeFiltered = false) { const m = this.map(), items = []; for (let i = m.layers.length - 1; i >= 0; i--) {
-            const l = m.layers[i];
-            if (l.level !== m.currentLevel || (!includeFiltered && (!l.visible || l.opacity <= .001)))
-                continue;
-            const n = l.get(p.x, p.y, m.width);
-            if (n && (includeFiltered || this.visible(n)))
-                items.push({ name: n, targetId: l.id, sourceLabel: l.name, category: this.classifier(n), z: m.currentLevel, x: p.x, y: p.y, placementHeight: l.placementHeight(p.x, p.y, m.width) });
-        } if (m.baseVisible && m.baseOpacity > .001) {
-            const s = m.stack(m.currentLevel, p.x, p.y);
-            for (let i = s.length - 1; i >= 0; i--)
-                if (includeFiltered || this.visible(s[i]))
-                    items.push({ name: s[i], targetId: 'base', sourceLabel: `Imported Base · stack ${i + 1}`, category: this.classifier(s[i]), z: m.currentLevel, x: p.x, y: p.y, placementHeight: 0, stackIndex: i });
-        } return items; }
+        candidatesAt(p, includeFiltered = false) { const m = this.map(), z = m.currentLevel; return m.cellEntries(z, p.x, p.y, this.classifier).reverse().filter(e => includeFiltered || this.visible(e.name) && (e.targetId === 'base' ? m.baseVisible && m.baseOpacity > .001 : m.layers.some(l => l.id === e.targetId && l.visible && l.opacity > .001))).map(e => ({ ...e, z, x: p.x, y: p.y })); }
+        matchingFootprint(match, c) {
+            const m = this.map(), entry = this.catalog.entry(match.def, match.orient);
+            if (!entry || !this.catalog.appearanceAvailable(entry))
+                return false;
+            const required = new Map();
+            for (const [dx, dy, name] of entry.cells) {
+                const x = c.x - match.dx + dx, y = c.y - match.dy + dy;
+                if (x < 0 || y < 0 || x >= m.width || y >= m.height)
+                    return false;
+                const n = PZODT.canonicalSprite(name), key = `${x}:${y}:${n}`, old = required.get(key);
+                if (old)
+                    old.count++;
+                else
+                    required.set(key, { x, y, name: n, count: 1 });
+            }
+            for (const r of required.values()) {
+                const entries = m.cellEntries(c.z, r.x, r.y, this.classifier);
+                const count = entries.filter(e => PZODT.canonicalSprite(e.name) === r.name && (c.targetId === 'base' ? e.targetId === 'base' : e.targetId !== 'base' && e.placementHeight === (c.placementHeight ?? 0))).length;
+                if (count < r.count)
+                    return false;
+            }
+            return true;
+        }
         pick(p) { const items = this.candidatesAt(p); if (!items.length) {
             this.onStatus('Nothing visible to pick on this cell.');
             return;
         } if (items.length === 1) {
-            const matches = this.catalog.matchesTile(items[0].name, false);
-            if (matches.length === 1) {
-                const match = matches[0], entry = this.catalog.entry(match.def, match.orient);
-                if (entry && this.catalog.appearanceAvailable(entry)) {
-                    this.applyPickFurniture(match, items[0]);
-                    return;
-                }
+            const item = items[0], matches = this.catalog.matchesTile(item.name, false), exact = matches.filter(m => this.matchingFootprint(m, item));
+            if (exact.length === 1) {
+                this.applyPickFurniture(exact[0], item);
+                return;
             }
             if (!matches.length) {
-                this.applyPickCandidate(items[0]);
+                this.applyPickCandidate(item);
                 return;
             }
         } this.onPickCandidates(items, p); }
+        reorderCell(p, entryId, direction = 0) { const m = this.map(), z = m.currentLevel, before = m.getStackOrder(z, p.x, p.y), entries = m.cellEntries(z, p.x, p.y, this.classifier), ids = entries.map(e => e.entryId); let after = null; if (entryId !== null) {
+            const i = ids.indexOf(entryId), j = i + direction;
+            if (i < 0 || j < 0 || j >= ids.length)
+                return;
+            [ids[i], ids[j]] = [ids[j], ids[i]];
+            after = ids;
+        } if (JSON.stringify(before) === JSON.stringify(after))
+            return; m.setStackOrder(z, p.x, p.y, after); this.history.push([{ kind: 'order', z, x: p.x, y: p.y, before, after }]); this.renderer.invalidateCell(z, p.x, p.y); this.renderer.request(); this.onChanged(); }
         debug(p) { const items = this.candidatesAt(p, true); if (!items.length) {
             this.onStatus('Nothing to debug on this cell.');
             return;
@@ -2199,15 +2404,28 @@ var PZODT;
                 removed++;
             }
             for (const group of baseGroups.values()) {
-                const first = group[0], before = [...m.stack(first.z, first.x, first.y)], after = [...before], indices = group.map(x => x.stackIndex).filter((x) => Number.isInteger(x)).sort((a, b) => b - a);
+                const first = group[0], before = [...m.stack(first.z, first.x, first.y)], after = [...before], oldEntries = m.cellEntries(first.z, first.x, first.y, this.classifier).filter(e => e.targetId === 'base').sort((a, b) => a.stackIndex - b.stackIndex), removedIndices = new Set(), indices = group.map(x => x.stackIndex).filter((x) => Number.isInteger(x)).sort((a, b) => b - a);
                 for (const i of indices)
-                    if (i >= 0 && i < after.length && group.some(x => x.stackIndex === i && x.name === after[i])) {
-                        const n = after[i];
+                    if (!removedIndices.has(i) && i >= 0 && i < after.length && group.some(x => x.stackIndex === i && x.name === after[i])) {
                         after.splice(i, 1);
+                        removedIndices.add(i);
                         removed++;
                     }
-                if (after.length !== before.length)
+                if (after.length !== before.length) {
+                    const order = m.getStackOrder(first.z, first.x, first.y);
                     this.baseChange(first.z, first.x, first.y, after);
+                    if (order) {
+                        const newEntries = m.cellEntries(first.z, first.x, first.y, this.classifier).filter(e => e.targetId === 'base').sort((a, b) => a.stackIndex - b.stackIndex), remap = new Map(), deleted = new Set();
+                        let j = 0;
+                        for (const e of oldEntries) {
+                            if (removedIndices.has(e.stackIndex))
+                                deleted.add(e.entryId);
+                            else
+                                remap.set(e.entryId, newEntries[j++].entryId);
+                        }
+                        this.changeOrder(first.z, first.x, first.y, order.filter(id => !deleted.has(id)).map(id => remap.get(id) ?? id));
+                    }
+                }
             }
             this.commit();
             this.renderer.request();
@@ -2242,9 +2460,10 @@ var PZODT;
                 this.onStatus('This appearance is missing required tiles. Choose a complete appearance.');
                 return;
             }
-            const target = m.findStackLayer('Furniture', m.currentLevel, cells, true, true);
-            for (const c of cells)
+            for (const c of cells) {
+                const target = m.findStackLayer(this.classifier(c.name), m.currentLevel, [c], true, true);
                 this.layerChange(target, c.x, c.y, c.name, this.placementHeight);
+            }
             this.onStatus(`${cells.length} furniture tile(s) placed.`);
             this.renderer.request();
             this.onChanged();
@@ -2344,7 +2563,7 @@ var PZODT;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
-    const APP_VERSION = '1.4.0-dev';
+    const APP_VERSION = '1.4.0-rc.1';
     const el = (id) => document.getElementById(id);
     const storeGet = (k) => { try {
         return localStorage.getItem(k);
@@ -2397,6 +2616,8 @@ var PZODT;
             this.pendingEraseCandidates = [];
             this.lastDebugText = '';
             this.dynamicWallRoomKey = '';
+            this.dynamicHoverKey = '';
+            this.roomMaskCache = new Map();
             this.worldMapPicker = new PZODT.WorldMapCanvasPicker(el('worldMapCanvas'));
             this.worldMapCache = new Map();
             this.status = el('status');
@@ -2428,6 +2649,7 @@ var PZODT;
             this.editor.onChanged = () => this.mapChanged();
             this.editor.onSelection = () => this.selectionChanged();
             this.editor.onPickCandidates = (items, p) => this.showPickerChoices(items, p);
+            this.editor.onStackCandidates = (_items, p) => this.showStackOrder(p);
             this.editor.onDebugCandidates = (items, p) => this.showDebugChoices(items, p);
             this.editor.onEraseCandidates = (items, p) => this.showEraseChoices(items, p);
             this.assets.onChanged = () => this.assetsChanged();
@@ -2459,7 +2681,7 @@ var PZODT;
             return c; c = this.tileDefs.classify(n, this.catalog.furnitureTiles, this.catalog.viewCategoryOverride(n)); this.classificationCache.set(n, c); return c; }
         objectVisible(n) { return this.filters.get(this.classify(n)) !== false; }
         setStatus(s) { this.status.textContent = s; }
-        updateMediaUi(state, message = '') { const ready = state === 'ready', busy = state === 'indexing', datasets = el('datasetSelect').options.length && !!el('datasetSelect').value; document.body.classList.toggle('mediaNeeded', !ready); const choose = el('chooseMediaBtn'), noticeChoose = el('mediaNoticeChooseBtn'), loadWorld = el('loadLocationBtn'), load = el('loadBtn'), audit = el('exportFilterAuditBtn'), notice = el('mediaNoticeText'), loadStatus = el('loadStatus'); choose.disabled = busy; noticeChoose.disabled = busy; choose.textContent = ready ? 'Change Media Folder…' : busy ? 'Indexing Media…' : 'Choose Media Folder…'; loadWorld.disabled = !ready || !datasets; loadWorld.classList.toggle('primary', ready && !!datasets); choose.classList.toggle('primary', !ready); load.disabled = !ready || !datasets; audit.disabled = !ready; if (message) {
+        updateMediaUi(state, message = '') { const ready = state === 'ready', busy = state === 'indexing', datasets = el('datasetSelect').options.length && !!el('datasetSelect').value; document.body.classList.toggle('mediaNeeded', !ready); const choose = el('chooseMediaBtn'), noticeChoose = el('mediaNoticeChooseBtn'), loadWorld = el('loadLocationBtn'), load = el('loadBtn'), audit = el('exportFilterAuditBtn'), notice = el('mediaNoticeText'), loadStatus = el('loadStatus'); choose.disabled = busy; noticeChoose.disabled = busy; choose.textContent = ready ? 'Change Media Folder…' : busy ? 'Indexing Media…' : 'Choose Media Folder…'; loadWorld.disabled = !ready || !datasets; loadWorld.title = ready && !datasets ? 'No paired map files found. Select the full media folder containing maps and texturepacks.' : ''; loadWorld.classList.toggle('primary', ready && !!datasets); choose.classList.toggle('primary', !ready); load.disabled = !ready || !datasets; audit.disabled = !ready; if (message) {
             notice.textContent = message;
             loadStatus.textContent = message;
         }
@@ -2468,11 +2690,12 @@ var PZODT;
             loadStatus.textContent = 'Select the Project Zomboid media folder, usually steamapps/common/ProjectZomboid/media.';
         }
         else if (ready) {
-            loadStatus.textContent = datasets ? 'Media library ready. Enter coordinates and load a location.' : 'Media library ready, but no map dataset was found.';
+            loadStatus.textContent = datasets ? 'Media library ready. Enter coordinates and load a location.' : 'Textures ready, but no matching .lotheader / .lotpack map files were found. Select the full media folder.';
         } this.updateWorldMapChoiceUi(); }
         bind() {
             document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => this.editor.setTool(b.dataset.tool));
             document.querySelectorAll('.tab').forEach(b => b.onclick = () => this.setTab(b.dataset.tab === 'building' ? 'building' : b.dataset.tab === 'tiles' ? 'tiles' : 'furniture'));
+            el('stackCloseBtn').onclick = () => el('stackDialog').close();
             el('rotateBtn').onclick = () => this.editor.rotateFurniture(1);
             el('undoBtn').onclick = () => this.editor.undo();
             el('redoBtn').onclick = () => this.editor.redo();
@@ -2549,7 +2772,7 @@ var PZODT;
         candidateWorld(item) { const ox = Number(this.map.properties['pzodt.worldOriginX']), oy = Number(this.map.properties['pzodt.worldOriginY']); return { x: (Number.isFinite(ox) ? ox : 0) + item.x, y: (Number.isFinite(oy) ? oy : 0) + item.y }; }
         drawCandidatePreview(c, item) { const w = this.candidateWorld(item); return this.assets.drawPreview(c, item.name, w.x, w.y); }
         showPickerChoices(items, p) { const box = el('pickerChoices'); box.replaceChildren(); el('pickerInfo').textContent = `${items.length} objects at ${p.x}, ${p.y}, Z ${this.map.currentLevel}.`; const seen = new Set(); for (const item of items) {
-            const matches = this.catalog.matchesTile(item.name, false);
+            const matches = this.catalog.matchesTile(item.name, false).sort((a, b) => Number(this.editor.matchingFootprint(b, item)) - Number(this.editor.matchingFootprint(a, item)));
             for (const match of matches) {
                 const key = `${match.groupIndex}:${match.furnitureIndex}:${match.orient}:${item.targetId}`;
                 if (seen.has(key))
@@ -2565,7 +2788,7 @@ var PZODT;
                 pc.height = 64;
                 const pt = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small');
                 title.textContent = this.catalog.displayName(match.def, match.group);
-                meta.textContent = `Furniture object · appearance ${Math.max(0, match.def.entries.findIndex(e => e.orient === match.orient)) + 1} · ${this.catalog.entry(match.def, match.orient)?.cells.length ?? 0} tile(s)`;
+                meta.textContent = `Furniture object · appearance ${Math.max(0, match.def.entries.findIndex(e => e.orient === match.orient)) + 1} · ${this.catalog.entry(match.def, match.orient)?.cells.length ?? 0} tile(s) · ${this.editor.matchingFootprint(match, item) ? 'complete match' : 'catalog suggestion'}`;
                 pt.append(title, meta);
                 parent.append(pc, pt);
                 const entry = this.catalog.entry(match.def, match.orient);
@@ -2584,8 +2807,8 @@ var PZODT;
             cv.width = 68;
             cv.height = 64;
             const text = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small');
-            title.textContent = item.name;
-            meta.textContent = `${item.sourceLabel} · ${item.category}`;
+            title.textContent = this.catalog.tileLabel(item.name);
+            meta.textContent = `${item.name} · ${item.sourceLabel} · ${item.category}`;
             text.append(title, meta);
             b.append(cv, text);
             b.onclick = () => { this.editor.applyPickCandidate(item); el('pickerDialog').close(); };
@@ -2629,57 +2852,11 @@ var PZODT;
             ta.remove();
             this.setStatus('Tile debug copied to clipboard.');
         } }
-        cellHasRoomOccluder(x, y, z) { const m = this.map; if (x < 0 || y < 0 || x >= m.width || y >= m.height)
-            return false; const occludes = (n) => { const c = this.classify(n); return c === 'Wall' || c === 'Doors & Windows'; }; for (let i = m.layers.length - 1; i >= 0; i--) {
-            const l = m.layers[i];
-            if (l.level !== z)
-                continue;
-            const n = l.get(x, y, m.width);
-            if (n && occludes(n))
-                return true;
-        } return m.stack(z, x, y).some(occludes); }
-        frontRoomOccluderCells(p) { const out = new Set(), m = this.map, z = m.currentLevel; if (!p || p.x < 0 || p.y < 0 || p.x >= m.width || p.y >= m.height)
-            return out; const has = (x, y) => this.cellHasRoomOccluder(x, y, z), rooms = m.roomRegions.filter(r => r.level === z && r.rects.some(q => p.x >= q.x && p.x < q.x + q.w && p.y >= q.y && p.y < q.y + q.h)).sort((a, b) => a.rects.reduce((n, q) => n + q.w * q.h, 0) - b.rects.reduce((n, q) => n + q.w * q.h, 0)), room = rooms[0]; if (room) {
-            const inside = (x, y) => room.rects.some(q => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h), addBoundary = (ix, iy, ox, oy) => { if (has(ox, oy))
-                out.add(`${z}:${ox}:${oy}`);
-            else if (has(ix, iy))
-                out.add(`${z}:${ix}:${iy}`); };
-            for (const q of room.rects) {
-                const rx = q.x + q.w - 1, by = q.y + q.h - 1;
-                for (let y = q.y; y < q.y + q.h; y++)
-                    if (!inside(rx + 1, y))
-                        addBoundary(rx, y, rx + 1, y);
-                for (let x = q.x; x < q.x + q.w; x++)
-                    if (!inside(x, by + 1))
-                        addBoundary(x, by, x, by + 1);
-            }
-            return out;
-        } const addRun = (x, y, dx, dy) => { if (!has(x, y))
-            return; out.add(`${z}:${x}:${y}`); for (const sign of [-1, 1]) {
-            let gaps = 0;
-            for (let i = 1; i <= 64; i++) {
-                const qx = x + dx * i * sign, qy = y + dy * i * sign;
-                if (qx < 0 || qy < 0 || qx >= m.width || qy >= m.height)
-                    break;
-                if (has(qx, qy)) {
-                    out.add(`${z}:${qx}:${qy}`);
-                    gaps = 0;
-                }
-                else if (++gaps > 1)
-                    break;
-            }
-        } }; let fx = -1, fy = -1; for (let x = p.x + 1; x < m.width && x <= p.x + 64; x++)
-            if (has(x, p.y)) {
-                fx = x;
-                break;
-            } for (let y = p.y + 1; y < m.height && y <= p.y + 64; y++)
-            if (has(p.x, y)) {
-                fy = y;
-                break;
-            } if (fx >= 0)
-            addRun(fx, p.y, 0, 1); if (fy >= 0)
-            addRun(p.x, fy, 1, 0); return out; }
-        updateDynamicWallsAt(p) { const active = this.dynamicWallToggle.checked && (this.editor.tool === 'pencil' || this.editor.tool === 'furniture'), cells = active ? this.frontRoomOccluderCells(p) : new Set(), key = [...cells].sort().join('|'); if (key === this.dynamicWallRoomKey)
+        showStackOrder(p) { const d = el('stackDialog'), box = el('stackChoices'), items = this.editor.candidatesAt(p, true); el('stackInfo').textContent = `Cell ${p.x}, ${p.y}, Z ${this.map.currentLevel}. Topmost first; hidden categories are included.`; box.replaceChildren(); items.forEach((item, i) => { const row = document.createElement('div'); row.className = 'stackRow'; const cv = document.createElement('canvas'); cv.width = 52; cv.height = 52; const info = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small'); title.textContent = this.catalog.tileLabel(item.name); meta.textContent = `${item.name} · ${item.sourceLabel} · H${item.placementHeight ?? 0}`; info.append(title, meta); const up = document.createElement('button'), down = document.createElement('button'); up.textContent = '↑'; up.title = 'Move toward front'; up.setAttribute('aria-label', 'Move toward front'); up.disabled = i === 0; down.textContent = '↓'; down.title = 'Move toward back'; down.setAttribute('aria-label', 'Move toward back'); down.disabled = i === items.length - 1; up.onclick = () => { this.editor.reorderCell(p, item.entryId, 1); this.showStackOrder(p); }; down.onclick = () => { this.editor.reorderCell(p, item.entryId, -1); this.showStackOrder(p); }; row.append(cv, info, up, down); box.append(row); void this.drawCandidatePreview(cv, item).catch(() => { }); }); const reset = el('stackResetBtn'); reset.disabled = !this.map.getStackOrder(this.map.currentLevel, p.x, p.y); reset.onclick = () => { this.editor.reorderCell(p, null); this.showStackOrder(p); }; if (!d.open)
+            d.showModal(); }
+        updateDynamicWallsAt(p) { const active = this.dynamicWallToggle.checked && (this.editor.tool === 'pencil' || this.editor.tool === 'furniture'), hoverKey = active && p ? `${this.map.currentLevel}:${p.x}:${p.y}` : 'off'; if (hoverKey === this.dynamicHoverKey)
+            return; this.dynamicHoverKey = hoverKey; if (this.roomMaskCache.size > 12000)
+            this.roomMaskCache.clear(); const cells = active && p ? PZODT.roomOccluders(this.map, p, n => this.classify(n), n => PZODT.structuralEdges(this.tileDefs.properties(n)), this.roomMaskCache) : new Set(), key = [...cells].sort().join('|'); if (key === this.dynamicWallRoomKey)
             return; this.dynamicWallRoomKey = key; this.renderer.setDynamicWallCells(cells); }
         showEraseChoices(items, p) { this.pendingEraseCandidates = items; const box = el('eraseChoices'); box.replaceChildren(); el('eraseInfo').textContent = `Choose one or more objects to erase at ${p.x}, ${p.y}, Z ${this.map.currentLevel}.`; const confirm = el('eraseSelectedBtn'); confirm.disabled = true; items.forEach((item, i) => { const row = document.createElement('label'); row.className = 'eraseChoice'; const check = document.createElement('input'); check.type = 'checkbox'; check.value = String(i); check.onchange = () => { confirm.disabled = !box.querySelector('input[type=checkbox]:checked'); }; const cv = document.createElement('canvas'); cv.width = 68; cv.height = 64; const text = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small'); const match = this.catalog.matchesTile(item.name, false)[0]; title.textContent = match ? this.catalog.displayName(match.def, match.group) : item.name; meta.textContent = match ? `${item.name} · ${item.sourceLabel} · ${item.category}` : `${item.sourceLabel} · ${item.category}`; text.append(title, meta); row.append(check, cv, text); box.appendChild(row); this.drawCandidatePreview(cv, item).catch(() => { }); }); const d = el('eraseDialog'); if (!d.open)
             d.showModal(); }
@@ -2724,7 +2901,7 @@ var PZODT;
             el(kind + 'Next').disabled = page.page + 1 >= page.pageCount;
         }
         newMap() { if ((this.map.layers.some(l => l.cells.size) || [...this.map.baseStacks.values()].some(m => m.size)) && !confirm('Start a new map? Unsaved edits will be lost.'))
-            return; this.map = new PZODT.PZMapModel(64, 64); this.history = new PZODT.History(); this.editor.history = this.history; this.renderer.mapReplaced(); this.refreshAll(); this.renderer.center(); }
+            return; this.map = new PZODT.PZMapModel(64, 64); this.history = new PZODT.History(); this.editor.history = this.history; this.renderer.mapReplaced(); this.dynamicHoverKey = this.dynamicWallRoomKey = ''; this.roomMaskCache.clear(); this.refreshAll(); this.renderer.center(); }
         updateRememberedFolderUi() { el('reconnectMediaBtn').classList.toggle('hidden', !this.rememberedFolder || !!this.mediaReadySignature || this.mediaBusy); el('forgetMediaBtn').disabled = !this.rememberedFolder || this.mediaBusy; }
         mediaFailure(message) { this.updateMediaUi(this.mediaReadySignature ? 'ready' : 'error', message); this.setStatus(message); }
         async restoreMediaFolder() { if (!PZODT.LocalMediaFolder.supported())
@@ -2905,7 +3082,9 @@ var PZODT;
         async ensureMediaReady(progress) { if (this.mediaReadySignature === this.importer.mediaSignature && this.mediaReadySignature) {
             progress('Media library already indexed — reusing cached tiles, .pack textures and .tiles properties.');
             return;
-        } progress('Indexing local media assets…'); const defs = this.tileDefs.loadFiles(this.importer.tileDefFiles(), progress), expected = defs.then(() => (name) => this.tileDefs.tilesetCount(name)), assets = this.assets.loadMediaFiles(this.importer.assetFiles(), progress, expected), [a, props] = await Promise.all([assets, defs]); this.classificationCache.clear(); this.catalog.invalidateSearch(); this.refreshHeightPresets(); this.renderer.invalidateAllGeometry(); if (!this.assets.assets.size)
+        } progress('Indexing local media assets…'); const defs = this.tileDefs.loadFiles(this.importer.tileDefFiles(), progress), expected = defs.then(() => (name) => this.tileDefs.tilesetCount(name)), assets = this.assets.loadMediaFiles(this.importer.assetFiles(), progress, expected), results = await Promise.allSettled([assets, defs]); if (results[0].status === 'rejected')
+            throw results[0].reason; if (results[1].status === 'rejected')
+            throw results[1].reason; const a = results[0].value, props = results[1].value; this.classificationCache.clear(); this.catalog.invalidateSearch(); this.refreshHeightPresets(); this.roomMaskCache.clear(); this.dynamicHoverKey = ''; this.renderer.invalidateAllGeometry(); if (!this.assets.assets.size)
             throw new Error('No usable sprites were found. Check that the media/texturepacks or media/textures files are present and readable.'); this.mediaReadySignature = this.importer.mediaSignature; progress(`Media ready: ${this.assets.assets.size.toLocaleString()} sprites · ${props.toLocaleString()} property-bearing tile definitions${a.pngSkipped ? ` · ${a.pngSkipped.toLocaleString()} duplicate PNG sheet(s) skipped` : ''}${a.skipped ? ` · ${a.skipped} cached files skipped` : ''}.`); }
         async loadLocation() { const ds = el('datasetSelect').value, x = +el('worldX').value, y = +el('worldY').value, mode = el('loadMode').value, margin = +el('marginInput').value, aw = +el('areaW').value, ah = +el('areaH').value, st = el('loadStatus'), btn = el('loadBtn'); if (!this.mediaReadySignature) {
             st.textContent = 'Choose and finish indexing the media folder first.';
@@ -2920,6 +3099,8 @@ var PZODT;
             this.map = r.map;
             this.history = new PZODT.History();
             this.renderer.mapReplaced();
+            this.dynamicHoverKey = this.dynamicWallRoomKey = '';
+            this.roomMaskCache.clear();
             this.editor.history = this.history;
             this.refreshAll();
             this.renderer.center();
@@ -2946,6 +3127,8 @@ var PZODT;
             this.validateProjectData(m);
             this.map = PZODT.PZMapModel.fromJSON(m);
             this.renderer.mapReplaced();
+            this.dynamicHoverKey = this.dynamicWallRoomKey = '';
+            this.roomMaskCache.clear();
             if (o && typeof o === 'object' && o.filters)
                 for (const c of PZODT.VIEW_CATEGORIES)
                     this.filters.set(c, o.filters[c] !== false);
@@ -3004,10 +3187,10 @@ var PZODT;
             box.appendChild(b);
         } }
         refreshAll() { this.renderLevels(); this.renderTilesets(); this.renderTiles(); this.renderFurnitureCategories(); this.renderFurniture(); this.selectionChanged(); this.renderFilterState(); this.renderer.request(); }
-        mapChanged() { this.renderLevels(); this.updateDynamicWallsAt(this.renderer.hover); this.renderer.request(); }
-        assetsChanged() { this.classificationCache.clear(); this.catalog.invalidateSearch(); this.tilePageNumber = 0; this.furniturePageNumber = 0; this.renderer.assetsChanged(); this.renderTilesets(); this.renderTiles(); this.renderFurniture(); this.selectionChanged(); this.renderer.request(); }
+        mapChanged() { this.dynamicHoverKey = ''; this.roomMaskCache.clear(); this.renderLevels(); this.updateDynamicWallsAt(this.renderer.hover); this.renderer.request(); }
+        assetsChanged() { this.dynamicHoverKey = ''; this.roomMaskCache.clear(); this.classificationCache.clear(); this.catalog.invalidateSearch(); this.tilePageNumber = 0; this.furniturePageNumber = 0; this.renderer.assetsChanged(); this.renderTilesets(); this.renderTiles(); this.renderFurniture(); this.selectionChanged(); this.renderer.request(); }
         renderFilterState() { const box = el('viewFilters'); [...box.querySelectorAll('.viewFilter')].forEach(b => b.classList.toggle('off', this.filters.get(b.textContent) === false)); }
-        setZLevel(z) { this.map.currentLevel = z; this.renderLevels(); this.editor.refreshPlacementGhost(); this.renderer.request(); }
+        setZLevel(z) { this.map.currentLevel = z; this.updateDynamicWallsAt(this.renderer.hover); this.renderLevels(); this.editor.refreshPlacementGhost(); this.renderer.request(); }
         stepZ(delta) { const levels = this.map.levels().sort((a, b) => a - b), i = levels.indexOf(this.map.currentLevel), j = Math.max(0, Math.min(levels.length - 1, (i < 0 ? 0 : i) + delta)); if (levels[j] !== undefined)
             this.setZLevel(levels[j]); }
         updateZButtons() { const levels = this.map.levels().sort((a, b) => a - b), i = levels.indexOf(this.map.currentLevel); el('zDownBtn').disabled = i <= 0; el('zUpBtn').disabled = i < 0 || i >= levels.length - 1; }
@@ -3024,7 +3207,7 @@ var PZODT;
             o.textContent = n;
             this.tilesetSelect.appendChild(o);
         } if ([...this.tilesetSelect.options].some(o => o.value === old))
-            this.tilesetSelect.value = old; this.assetSummary.textContent = this.assets.assets.size ? `${this.assets.assets.size.toLocaleString()} sprites · ${this.tileDefs.props.size.toLocaleString()} tile definitions` : 'Choose the Project Zomboid media folder to index the media library.'; }
+            this.tilesetSelect.value = old; this.assetSummary.textContent = this.assets.assets.size ? `${this.assets.assets.size.toLocaleString()} sprites · ${this.tileDefs.props.size.toLocaleString()} tile definitions${this.mediaReadySignature && !el('datasetSelect').value ? ' · Map files missing — choose full media folder.' : ''}` : 'Choose the Project Zomboid media folder to index the media library.'; }
         renderTiles() {
             if (this.assetTab === 'furniture')
                 return;
@@ -3192,10 +3375,18 @@ var PZODT;
             apply();
         } }; const plus = document.createElement('button'); plus.type = 'button'; plus.textContent = '+'; plus.title = 'Increase placement height (+)'; plus.onclick = () => this.editor.setPlacementHeight(this.editor.placementHeight + 1); custom.append(minus, input, plus); this.placementHeightControls.appendChild(custom); }
         async renderSelection() { const token = ++this.selectionToken, guard = () => token === this.selectionToken; const ctx = this.preview.getContext('2d'); ctx.clearRect(0, 0, this.preview.width, this.preview.height); this.orientationButtons.replaceChildren(); this.renderPlacementHeights(); if (this.editor.selectedAsset) {
-            const friendly = this.tileDefs.displayName(this.editor.selectedAsset);
+            const friendly = this.catalog.tileLabel(this.editor.selectedAsset);
             this.selectionLabel.textContent = friendly;
             const cat = this.classify(this.editor.selectedAsset), ctx = this.editor.selectedContext;
             this.selectionInfo.textContent = `${cat}\n${friendly !== this.editor.selectedAsset ? friendly + '\n' : ''}${this.editor.selectedAsset}\nHeight: H${this.editor.placementHeight}`;
+            const alternatives = this.catalog.rawAlternatives(this.editor.selectedAsset);
+            if (alternatives.length > 1) {
+                const label = document.createElement('span');
+                label.className = 'orientationLabel';
+                label.textContent = 'Alternative appearance';
+                this.orientationButtons.append(label);
+                alternatives.forEach((name, i) => { const b = document.createElement('button'); b.textContent = String(i + 1); b.title = name; b.classList.toggle('active', PZODT.canonicalSprite(name) === PZODT.canonicalSprite(this.editor.selectedAsset)); b.onclick = () => this.editor.selectRawAppearance(name); this.orientationButtons.append(b); });
+            }
             if (ctx) {
                 const w = this.candidateWorld(ctx);
                 await this.assets.drawPreview(this.preview, this.editor.selectedAsset, w.x, w.y, guard);
@@ -3318,6 +3509,20 @@ var PZODT;
                         if (++spriteCount > 4000000)
                             throw new Error('Project contains too many sprites.');
                     }
+                }
+            }
+            if (m.stackOrders !== undefined) {
+                if (!Array.isArray(m.stackOrders) || m.stackOrders.length > 4000000)
+                    throw new Error('Invalid draw order data.');
+                const keys = new Set();
+                let refs = 0;
+                for (const entry of m.stackOrders) {
+                    if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string' || !/^-?\d+:\d+:\d+$/.test(entry[0]) || keys.has(entry[0]) || !Array.isArray(entry[1]) || entry[1].length > 384)
+                        throw new Error('Invalid draw order entry.');
+                    const [z, x, y] = entry[0].split(':').map(Number);
+                    if (z < -64 || z > 64 || x < 0 || x >= w || y < 0 || y >= h || entry[1].some((r) => typeof r !== 'string' || r.length > 8192) || new Set(entry[1]).size !== entry[1].length || (refs += entry[1].length) > 4000000)
+                        throw new Error('Invalid draw order entry.');
+                    keys.add(entry[0]);
                 }
             }
             const ids = new Set();

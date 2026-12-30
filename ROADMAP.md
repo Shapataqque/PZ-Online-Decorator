@@ -2,7 +2,7 @@
 
 **Approved scope:** 30 December 2026. Production is v1.3.0 on `main`; ongoing development is on `dev`. Each release is accepted and published separately. The project owner reports that The Indie Stone has granted permission to use game files for the centralized media workflow; verify the exact permitted files, distribution/hosting scope and any conditions before deploying assets. Keep debug/audit tooling dev-only. No new game asset binaries are added by the v1.4 catalog work.
 
-## v1.4 — Core Improvements (in development)
+## v1.4 — Core Improvements (release candidate: owner acceptance pending)
 **Goal:** strengthen the existing editor and establish the shared data model for future releases.
 
 - [x] Sticky search and filters on both asset lists.
@@ -11,11 +11,12 @@
 - [x] First structural catalog: Building tab with walls, doors, windows, floors, stairs, roofs and ceilings; retain Furniture and Tiles. Classification uses existing definitions/metadata and conservative fallback rules. Keep view filters separate.
 - [x] First read-side AssetProvider interface shared by catalog and renderer; canonical tile IDs and stable furniture IDs within the built-in catalog. v1.5 adds the actual hosted provider, asset manifest and version namespaces.
 - [x] First Picker/appearance corrections: complete appearances can be selected and rotated, incomplete ones are disabled, direct tile choice is preserved in the Picker dialog, and multi-tile placement rejects missing parts rather than placing half an object.
-- [ ] Validate and refine categories, human-readable names and alternative appearance grouping on multiple real game versions; cover raw tiles that have no reliable catalog variants without guessing orientations.
-- [ ] Sprite drawing order and stack editing: preserve imported base order, handle newly placed floors/structural objects and height offsets correctly, and test overlapping/multi-floor objects.
+- [x] Improve raw tile labels and conservative, metadata-based alternative appearances. Exact known object matches are prioritized in Picker; a partial footprint remains a catalog suggestion. Unknown orientations are not guessed.
+- [ ] Verify real-game classification and appearance grouping across supported media versions during owner acceptance.
+- [x] Sprite drawing order and stack editing: preserve imported base order, handle newly placed floors/structural objects and height offsets correctly, and test overlapping/multi-floor objects.
 - [x] Enable Dynamic Room Filter during furniture placement as well as Pencil mode.
-- [ ] Improve Dynamic Room Filter behavior on imported and edited rooms; validate occlusion by edge/orientation.
-- [ ] Real-media regression: valid/invalid/partial media, reload and permission revocation, Chrome/Edge/Firefox/macOS, coordinate and world import, old project JSON, 64x64+ performance, debug/audit workflow.
+- [x] Improve Dynamic Room Filter behavior on imported and edited rooms with directional per-sprite occlusion and bounded room detection; imported room geometry is a fallback. Synthetic fixtures validate edge handling.
+- [ ] Owner acceptance via `TEST_CHECKLIST_v1.4.md` (synthetic regression and Chromium smoke tests provided). Real-media regression: valid/invalid/partial media, reload and permission revocation, Chrome/Edge/Firefox/macOS, coordinate and world import, old project JSON, 64x64+ performance, debug/audit workflow.
 - [ ] Finalize user-facing v1.4 changelog and clean production release; owner acceptance before publishing.
 
 **Dependencies:** stable tile identity + classification + read contract → reliable rendering, object operations, hosted data, mod compatibility and game-rule calculations.

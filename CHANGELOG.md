@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0-dev — In development
+## 1.4.0-rc.1 — 30 December 2026 (dev acceptance candidate)
 
 - Keep asset search and filters visible while scrolling.
 - Apply furniture availability before the result limit.
@@ -10,7 +10,13 @@
 - Add paginated results, exact counts, lazy tile previews and keyboard-accessible selection.
 - Use canonical tile IDs and a shared read-side AssetProvider contract.
 - Prefer complete furniture appearances, disable missing variants, refresh placement ghosts on rotation, and prevent partial furniture placement.
-- Keep Dynamic Room Filter active during furniture placement.
+- Improve Picker with footprint verification, raw tile selection, readable names and verified alternate appearances.
+- Draw newly added flooring and structural sprites beneath existing furniture by default while preserving imported stack order.
+- Add Draw order (7) with per-cell front/back controls, reset, Undo/Redo and JSON persistence (schema v5; older saves supported).
+- Allow the same raw sprite at different placement heights; retain all parts of multi-tile appearances, including shared cells.
+- Improve Dynamic Room Filter with directional sprite-level front-wall occlusion, edited enclosed-room detection, imported-room fallback and caching.
+- Explain missing paired map files and distinguish texture readiness from world-map readiness.
+- Add synthetic editor regression and Chromium integration tests; real-media acceptance checklist in TEST_CHECKLIST_v1.4.md.
 - Record the approved v1.4–v2.0 roadmap and continuation prompt. The hosted original-media workflow is planned for v1.5.
 
 ## 1.3.0 — 14 October 2026
