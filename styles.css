@@ -140,3 +140,10 @@ body.lightMode .tutorialSteps code{background:#fff;border-color:#c7d1d8}
 body.lightMode .tutorialShortcut{color:#224256;background:#e6f2fa;border-color:#95bcd5}
 body.lightMode .dynamicWallControl .dynamicRoomLabel{color:#536671}
 body.lightMode .dynamicWallControl .dynamicRoomLabel em,body.lightMode .dynamicRoomHint{color:#6b7e8a}
+
+/* Asset controls remain visible; only results scroll. */
+.left.panel{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.left .panelHeader,.left .tabs{flex:0 0 auto;position:static}
+.left .tabbody.active{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden}
+.left .tabbody.active>*:not(.tilelist):not(.furniturelist){flex:0 0 auto}
+.left .tilelist,.left .furniturelist{flex:1 1 auto;min-height:0;overflow-y:auto;align-content:start;scrollbar-gutter:stable}

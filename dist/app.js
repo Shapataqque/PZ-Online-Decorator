@@ -717,27 +717,96 @@ var PZODT;
                     counts.set(name, (counts.get(name) ?? 0) + 1);
             } const best = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0]; if (best)
             return best; const group = (g?.label ?? 'Furniture').replace(/^Location\s*-\s*/i, '').replace(/\s*-\s*/g, ' · '); return `${group} #${d.index}`; }
-        search(query, category = '', limit = 350) { category = category.toLowerCase(); const q = PZODT.normalizeSearchText(query), tokens = q.split(' ').filter(Boolean), ranked = []; let order = 0; for (let gi = 0; gi < this.catalog.groups.length; gi++) {
-            const g = this.catalog.groups[gi]; if (category && g.label.toLowerCase() !== category) continue; for (let fi = 0; fi < g.furniture.length; fi++) {
-                const d = g.furniture[fi], seen = new Set(), tileNames = [], metadata = []; let total = 0, available = 0; const friendly = this.displayName(d, g);
-                for (const e of d.entries) for (const c of e.cells) if (!seen.has(c[2])) { seen.add(c[2]); total++; tileNames.push(c[2]); if (this.assets.asset(c[2])) available++; if (q) metadata.push(this.tileDefs.searchText(c[2])); }
-                const text = `${g.label} ${d.layer} ${friendly} #${d.index} ${tileNames.join(' ')} ${metadata.join(' ')}`; if (q && !PZODT.searchMatches(text, q)) continue; const hit = { group: g, def: d, groupIndex: gi, furnitureIndex: fi, available, total };
-                if (!q) { ranked.push({ hit, score: 0, order: order++ }); if (ranked.length >= limit) return ranked.map(x => x.hit); continue; }
-                const dn = PZODT.normalizeSearchText(friendly), gn = PZODT.normalizeSearchText(g.label), ln = PZODT.normalizeSearchText(d.layer), tn = PZODT.normalizeSearchText(tileNames.join(' ')), mn = PZODT.normalizeSearchText(metadata.join(' ')), words = new Set(dn.split(' ')); let score = 0;
-                if (dn === q) score += 2000; else if (dn.startsWith(q)) score += 900; else if (dn.includes(q)) score += 420; if (gn === q) score += 700; else if (gn.startsWith(q)) score += 280; else if (gn.includes(q)) score += 140;
-                for (const t of tokens) { if (words.has(t)) score += 260; else if (dn.includes(t)) score += 150; if (gn.split(' ').includes(t)) score += 100; else if (gn.includes(t)) score += 55; if (ln.includes(t)) score += 28; if (tn.includes(t)) score += 18; if (mn.includes(t)) score += 2; } ranked.push({ hit, score, order: order++ });
+        search(query, category = '', limit = 350, availableOnly = false) { category = category.toLowerCase(); const q = PZODT.normalizeSearchText(query), tokens = q.split(' ').filter(Boolean), ranked = []; let order = 0; for (let gi = 0; gi < this.catalog.groups.length; gi++) {
+            const g = this.catalog.groups[gi];
+            if (category && g.label.toLowerCase() !== category)
+                continue;
+            for (let fi = 0; fi < g.furniture.length; fi++) {
+                const d = g.furniture[fi], seen = new Set(), tileNames = [], metadata = [];
+                let total = 0, available = 0;
+                const friendly = this.displayName(d, g);
+                for (const e of d.entries)
+                    for (const c of e.cells)
+                        if (!seen.has(c[2])) {
+                            seen.add(c[2]);
+                            total++;
+                            tileNames.push(c[2]);
+                            if (this.assets.asset(c[2]))
+                                available++;
+                            if (q)
+                                metadata.push(this.tileDefs.searchText(c[2]));
+                        }
+                const text = `${g.label} ${d.layer} ${friendly} #${d.index} ${tileNames.join(' ')} ${metadata.join(' ')}`;
+                if (q && !PZODT.searchMatches(text, q))
+                    continue;
+                if (availableOnly && (total === 0 || available !== total))
+                    continue;
+                const hit = { group: g, def: d, groupIndex: gi, furnitureIndex: fi, available, total };
+                if (!q) {
+                    ranked.push({ hit, score: 0, order: order++ });
+                    if (ranked.length >= limit)
+                        return ranked.map(x => x.hit);
+                    continue;
+                }
+                const dn = PZODT.normalizeSearchText(friendly), gn = PZODT.normalizeSearchText(g.label), ln = PZODT.normalizeSearchText(d.layer), tn = PZODT.normalizeSearchText(tileNames.join(' ')), mn = PZODT.normalizeSearchText(metadata.join(' ')), words = new Set(dn.split(' '));
+                let score = 0;
+                if (dn === q)
+                    score += 2000;
+                else if (dn.startsWith(q))
+                    score += 900;
+                else if (dn.includes(q))
+                    score += 420;
+                if (gn === q)
+                    score += 700;
+                else if (gn.startsWith(q))
+                    score += 280;
+                else if (gn.includes(q))
+                    score += 140;
+                for (const t of tokens) {
+                    if (words.has(t))
+                        score += 260;
+                    else if (dn.includes(t))
+                        score += 150;
+                    if (gn.split(' ').includes(t))
+                        score += 100;
+                    else if (gn.includes(t))
+                        score += 55;
+                    if (ln.includes(t))
+                        score += 28;
+                    if (tn.includes(t))
+                        score += 18;
+                    if (mn.includes(t))
+                        score += 2;
+                }
+                ranked.push({ hit, score, order: order++ });
             }
         } ranked.sort((a, b) => b.score - a.score || a.order - b.order); return ranked.slice(0, limit).map(x => x.hit); }
         entry(d, o) { return d.entries.find(e => e.orient === o) ?? d.entries[0] ?? null; }
         orientations(d) { return d.entries.map(e => e.orient); }
-        viewCategoryOverride(name) { const matches = this.matchesTile(name, false), labels = [...new Set(matches.map(x => x.group.label))], find = (test) => labels.find(test); let rule;
-            const furnitureLayer = matches.find(m => { const x = m.def.layer.toLowerCase(); return x === 'wallfurniture' || x === 'furniture'; }); if (furnitureLayer) return { category: 'Furniture', rule: `Furniture layer: ${furnitureLayer.def.layer} · ${furnitureLayer.group.label}` };
-            rule = find(label => label.toLowerCase().startsWith('walls - detailing')); if (rule) return { category: 'Wall', rule };
-            rule = find(label => { const x = label.toLowerCase(); return x === 'walls - grime' || x === 'floors - grime'; }); if (rule) return { category: 'Grime', rule };
-            rule = find(label => { const x = label.toLowerCase(); return x.startsWith('floors - rugs') || x === 'vegetation - gardening - planters' || x === 'vegetation - plants' || x.startsWith('fixtures - counters') || x === 'fixtures - fireplaces' || x === 'fixtures - bathroom' || x === 'fixtures - elevators & escalators' || x === 'location - farm - accessories' || x === 'crafting - farming'; }); if (rule) return { category: 'Furniture', rule };
-            rule = find(label => { const x = label.toLowerCase(); return x.startsWith('walls - decoration') || x === 'walls - graffiti' || x === 'walls - messages' || x === 'walls - trash' || x === 'floors - trash' || x === 'location - community - school - boards' || x === 'location - entertainment - gallery - paintings' || x === 'signs - advertising - wall'; }); if (rule) return { category: 'Decor / Overlay', rule };
-            rule = find(label => label === 'Street - Decoration' || label === 'Street - Road Signs'); if (rule) return { category: 'Exterior', rule };
-            rule = find(label => label === 'Vegetation - Farm' || label === 'Vegetation - Farming'); if (rule) return { category: 'Vegetation', rule };
+        viewCategoryOverride(name) {
+            const matches = this.matchesTile(name, false), labels = [...new Set(matches.map(x => x.group.label))], find = (test) => labels.find(test);
+            let rule;
+            const furnitureLayer = matches.find(m => { const x = m.def.layer.toLowerCase(); return x === 'wallfurniture' || x === 'furniture'; });
+            if (furnitureLayer)
+                return { category: 'Furniture', rule: `Furniture layer: ${furnitureLayer.def.layer} · ${furnitureLayer.group.label}` };
+            rule = find(label => label.toLowerCase().startsWith('walls - detailing'));
+            if (rule)
+                return { category: 'Wall', rule };
+            rule = find(label => { const x = label.toLowerCase(); return x === 'walls - grime' || x === 'floors - grime'; });
+            if (rule)
+                return { category: 'Grime', rule };
+            rule = find(label => { const x = label.toLowerCase(); return x.startsWith('floors - rugs') || x === 'vegetation - gardening - planters' || x === 'vegetation - plants' || x.startsWith('fixtures - counters') || x === 'fixtures - fireplaces' || x === 'fixtures - bathroom' || x === 'fixtures - elevators & escalators' || x === 'location - farm - accessories' || x === 'crafting - farming'; });
+            if (rule)
+                return { category: 'Furniture', rule };
+            rule = find(label => { const x = label.toLowerCase(); return x.startsWith('walls - decoration') || x === 'walls - graffiti' || x === 'walls - messages' || x === 'walls - trash' || x === 'floors - trash' || x === 'location - community - school - boards' || x === 'location - entertainment - gallery - paintings' || x === 'signs - advertising - wall'; });
+            if (rule)
+                return { category: 'Decor / Overlay', rule };
+            rule = find(label => label === 'Street - Decoration' || label === 'Street - Road Signs');
+            if (rule)
+                return { category: 'Exterior', rule };
+            rule = find(label => label === 'Vegetation - Farm' || label === 'Vegetation - Farming');
+            if (rule)
+                return { category: 'Vegetation', rule };
             return null;
         }
         matchesTile(name, multiOnly = true) { const p = PZODT.parseTileName(name), k = `${p.tilesetName.toLowerCase()}:${p.tileIndex}`, a = this.tileMatches.get(name) ?? this.tileMatchesByKey.get(k) ?? []; return multiOnly ? a.filter(x => (this.entry(x.def, x.orient)?.cells.length ?? 0) > 1) : [...a]; }
@@ -806,7 +875,7 @@ var PZODT;
             for (let i = 0; i < s.length; i++) {
                 hash ^= s.charCodeAt(i);
                 hash = Math.imul(hash, 16777619);
-            } this.mediaSignature = `${arr.length}:${hash >>> 0}`; return [...this.datasets.values()].filter(d => d.headers.size).sort((a, b) => b.headers.size - a.headers.size).map(d => ({ id: d.id, label: d.path || '(media)', headers: d.headers.size, packs: d.packs.size })); }
+            } this.mediaSignature = `${arr.length}:${hash >>> 0}`; return [...this.datasets.values()].filter(d => [...d.headers.keys()].some(k => d.packs.has(k))).sort((a, b) => b.headers.size - a.headers.size).map(d => ({ id: d.id, label: d.path || '(media)', headers: d.headers.size, packs: d.packs.size })); }
         selectedBytes() { return this.allFiles.reduce((n, f) => n + f.size, 0); }
         assetFiles() { return this.allFiles.filter(f => /\.(png|pack)$/i.test(f.name)); }
         tileDefFiles() { return this.allFiles.filter(f => /\.tiles$/i.test(f.name)); }
@@ -930,31 +999,26 @@ var PZODT;
                 min = Math.min(min, h.minLevel);
                 max = Math.max(max, h.maxLevel);
             } return { min: min === 99 ? 0 : min, max: max < 0 ? 0 : max }; }
-        async collectRoomRegions(ds, b) {
-            await this.geom(ds);
-            const cs = ds.cellSize, out = [];
-            for (let cx = Math.floor(b.x0 / cs); cx <= Math.floor(b.x1 / cs); cx++)
-                for (let cy = Math.floor(b.y0 / cs); cy <= Math.floor(b.y1 / cs); cy++) {
-                    const hf = ds.headers.get(key(cx, cy));
-                    if (!hf)
-                        continue;
-                    const h = await this.header(ds, hf, cx, cy);
-                    for (const r of h.rooms) {
-                        const rects = [];
-                        for (const q of r.rects) {
-                            const wx = cx * cs + q.x, wy = cy * cs + q.y, x0 = Math.max(wx, b.x0), y0 = Math.max(wy, b.y0), x1 = Math.min(wx + q.w - 1, b.x1), y1 = Math.min(wy + q.h - 1, b.y1);
-                            if (x0 <= x1 && y0 <= y1)
-                                rects.push({ x: x0 - b.x0, y: y0 - b.y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
-                        }
-                        if (rects.length) {
-                            out.push({ id: `${cx},${cy}:${r.id}`, name: r.name || 'Room', level: r.level, buildingIndex: r.buildingIndex, rects });
-                            if (out.length > 50000)
-                                throw new Error('Imported area contains too many room regions.');
-                        }
+        async collectRoomRegions(ds, b) { await this.geom(ds); const cs = ds.cellSize, out = []; for (let cx = Math.floor(b.x0 / cs); cx <= Math.floor(b.x1 / cs); cx++)
+            for (let cy = Math.floor(b.y0 / cs); cy <= Math.floor(b.y1 / cs); cy++) {
+                const hf = ds.headers.get(key(cx, cy));
+                if (!hf)
+                    continue;
+                const h = await this.header(ds, hf, cx, cy);
+                for (const r of h.rooms) {
+                    const rects = [];
+                    for (const q of r.rects) {
+                        const wx = cx * cs + q.x, wy = cy * cs + q.y, x0 = Math.max(wx, b.x0), y0 = Math.max(wy, b.y0), x1 = Math.min(wx + q.w - 1, b.x1), y1 = Math.min(wy + q.h - 1, b.y1);
+                        if (x0 <= x1 && y0 <= y1)
+                            rects.push({ x: x0 - b.x0, y: y0 - b.y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
+                    }
+                    if (rects.length) {
+                        out.push({ id: `${cx},${cy}:${r.id}`, name: r.name || 'Room', level: r.level, buildingIndex: r.buildingIndex, rects });
+                        if (out.length > 50000)
+                            throw new Error('Imported area contains too many room regions.');
                     }
                 }
-            return out;
-        }
+            } return out; }
         async importLocation(o, progress) {
             const ds = this.datasets.get(o.datasetId);
             if (!ds)
@@ -1056,42 +1120,217 @@ var PZODT;
 (function (PZODT) {
     const VECTOR_CELL_SIZE = 300, WORLD_MAP_BUCKET_SIZE = 1200;
     const wmAttr = (tag, name) => { const m = tag.match(new RegExp(`\\b${name}="([^"]*)"`)); return m?.[1] ?? ''; };
-    const wmBounds = (points) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of points) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); } return { x0, y0, x1, y1 }; };
+    const wmBounds = (points) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of points) {
+        x0 = Math.min(x0, p.x);
+        y0 = Math.min(y0, p.y);
+        x1 = Math.max(x1, p.x);
+        y1 = Math.max(y1, p.y);
+    } return { x0, y0, x1, y1 }; };
     const wmIntersects = (a, b) => a.x0 <= b.x1 && a.x1 >= b.x0 && a.y0 <= b.y1 && a.y1 >= b.y0;
     class WorldMapOverview {
-        constructor() { this.features = []; this.bounds = { x0: 0, y0: 0, x1: 1, y1: 1 }; this.buckets = new Map(); }
-        static async fromFile(file) { if (file.size < 16) throw new Error('worldmap.xml is empty.'); if (file.size > 96 * 1024 * 1024) throw new Error('worldmap.xml is larger than the 96 MiB safety limit.'); return WorldMapOverview.parse(await file.text()); }
-        static parse(text) {
-            const map = new WorldMapOverview(), tagRe = /<\/?(?:cell|feature|coordinates|point|property)\b[^>]*>/gi; let cx = 0, cy = 0, kind = null, rings = [], cur = []; let m;
-            const finishRing = () => { if (cur.length) { rings.push(cur); cur = []; } };
-            const finishFeature = () => { finishRing(); if (kind) for (const points of rings) { if (points.length < (kind === 'road' || kind === 'railway' ? 2 : 3)) continue; map.features.push({ kind, points, bounds: wmBounds(points) }); } rings = []; cur = []; kind = null; };
-            while ((m = tagRe.exec(text))) { const tag = m[0], closing = /^<\//.test(tag), name = (tag.match(/^<\/?([a-z]+)/i)?.[1] ?? '').toLowerCase(); if (name === 'cell' && !closing) { cx = Number(wmAttr(tag, 'x')) || 0; cy = Number(wmAttr(tag, 'y')) || 0; } else if (name === 'feature') { if (closing) finishFeature(); else { rings = []; cur = []; kind = null; } } else if (name === 'coordinates') { if (closing) finishRing(); else cur = []; } else if (name === 'point' && !closing) { const x = Number(wmAttr(tag, 'x')), y = Number(wmAttr(tag, 'y')); if (Number.isFinite(x) && Number.isFinite(y)) cur.push({ x: cx * VECTOR_CELL_SIZE + x, y: cy * VECTOR_CELL_SIZE + y }); } else if (name === 'property' && !closing) { const n = wmAttr(tag, 'name'), v = wmAttr(tag, 'value'); if (n === 'building') kind = 'building'; else if (n === 'highway') kind = 'road'; else if (n === 'water') kind = 'water'; else if (n === 'railway') kind = 'railway'; else if (n === 'natural' && v.toLowerCase() === 'water') kind = 'water'; } }
-            if (rings.length || cur.length) finishFeature(); if (!map.features.length) throw new Error('No supported roads, water, railways or buildings were found in worldmap.xml.');
-            let b = null; for (let i = 0; i < map.features.length; i++) { const f = map.features[i]; b = b ? { x0: Math.min(b.x0, f.bounds.x0), y0: Math.min(b.y0, f.bounds.y0), x1: Math.max(b.x1, f.bounds.x1), y1: Math.max(b.y1, f.bounds.y1) } : { ...f.bounds }; const bx0 = Math.floor(f.bounds.x0 / WORLD_MAP_BUCKET_SIZE), by0 = Math.floor(f.bounds.y0 / WORLD_MAP_BUCKET_SIZE), bx1 = Math.floor(f.bounds.x1 / WORLD_MAP_BUCKET_SIZE), by1 = Math.floor(f.bounds.y1 / WORLD_MAP_BUCKET_SIZE); for (let bx = bx0; bx <= bx1; bx++) for (let by = by0; by <= by1; by++) { const k = `${bx},${by}`, a = map.buckets.get(k) ?? []; a.push(i); map.buckets.set(k, a); } }
-            map.bounds = b ?? map.bounds; return map;
+        constructor() {
+            this.features = [];
+            this.bounds = { x0: 0, y0: 0, x1: 1, y1: 1 };
+            this.buckets = new Map();
         }
-        visible(b) { const seen = new Set(), out = []; for (let bx = Math.floor(b.x0 / WORLD_MAP_BUCKET_SIZE); bx <= Math.floor(b.x1 / WORLD_MAP_BUCKET_SIZE); bx++) for (let by = Math.floor(b.y0 / WORLD_MAP_BUCKET_SIZE); by <= Math.floor(b.y1 / WORLD_MAP_BUCKET_SIZE); by++) for (const i of this.buckets.get(`${bx},${by}`) ?? []) { if (seen.has(i)) continue; seen.add(i); const f = this.features[i]; if (wmIntersects(f.bounds, b)) out.push(f); } return out; }
+        static async fromFile(file) { if (file.size < 16)
+            throw new Error('worldmap.xml is empty.'); if (file.size > 96 * 1024 * 1024)
+            throw new Error('worldmap.xml is larger than the 96 MiB safety limit.'); return WorldMapOverview.parse(await file.text()); }
+        static parse(text) {
+            const map = new WorldMapOverview(), tagRe = /<\/?(?:cell|feature|coordinates|point|property)\b[^>]*>/gi;
+            let cx = 0, cy = 0, kind = null, rings = [], cur = [];
+            let m;
+            const finishRing = () => { if (cur.length) {
+                rings.push(cur);
+                cur = [];
+            } };
+            const finishFeature = () => { finishRing(); if (kind)
+                for (const points of rings) {
+                    if (points.length < (kind === 'road' || kind === 'railway' ? 2 : 3))
+                        continue;
+                    map.features.push({ kind, points, bounds: wmBounds(points) });
+                } rings = []; cur = []; kind = null; };
+            while ((m = tagRe.exec(text))) {
+                const tag = m[0], closing = /^<\//.test(tag), name = (tag.match(/^<\/?([a-z]+)/i)?.[1] ?? '').toLowerCase();
+                if (name === 'cell' && !closing) {
+                    cx = Number(wmAttr(tag, 'x')) || 0;
+                    cy = Number(wmAttr(tag, 'y')) || 0;
+                }
+                else if (name === 'feature') {
+                    if (closing)
+                        finishFeature();
+                    else {
+                        rings = [];
+                        cur = [];
+                        kind = null;
+                    }
+                }
+                else if (name === 'coordinates') {
+                    if (closing)
+                        finishRing();
+                    else
+                        cur = [];
+                }
+                else if (name === 'point' && !closing) {
+                    const x = Number(wmAttr(tag, 'x')), y = Number(wmAttr(tag, 'y'));
+                    if (Number.isFinite(x) && Number.isFinite(y))
+                        cur.push({ x: cx * VECTOR_CELL_SIZE + x, y: cy * VECTOR_CELL_SIZE + y });
+                }
+                else if (name === 'property' && !closing) {
+                    const n = wmAttr(tag, 'name'), v = wmAttr(tag, 'value');
+                    if (n === 'building')
+                        kind = 'building';
+                    else if (n === 'highway')
+                        kind = 'road';
+                    else if (n === 'water')
+                        kind = 'water';
+                    else if (n === 'railway')
+                        kind = 'railway';
+                    else if (n === 'natural' && v.toLowerCase() === 'water')
+                        kind = 'water';
+                }
+            }
+            if (rings.length || cur.length)
+                finishFeature();
+            if (!map.features.length)
+                throw new Error('No supported roads, water, railways or buildings were found in worldmap.xml.');
+            let b = null;
+            for (let i = 0; i < map.features.length; i++) {
+                const f = map.features[i];
+                b = b ? { x0: Math.min(b.x0, f.bounds.x0), y0: Math.min(b.y0, f.bounds.y0), x1: Math.max(b.x1, f.bounds.x1), y1: Math.max(b.y1, f.bounds.y1) } : { ...f.bounds };
+                const bx0 = Math.floor(f.bounds.x0 / WORLD_MAP_BUCKET_SIZE), by0 = Math.floor(f.bounds.y0 / WORLD_MAP_BUCKET_SIZE), bx1 = Math.floor(f.bounds.x1 / WORLD_MAP_BUCKET_SIZE), by1 = Math.floor(f.bounds.y1 / WORLD_MAP_BUCKET_SIZE);
+                for (let bx = bx0; bx <= bx1; bx++)
+                    for (let by = by0; by <= by1; by++) {
+                        const k = `${bx},${by}`, a = map.buckets.get(k) ?? [];
+                        a.push(i);
+                        map.buckets.set(k, a);
+                    }
+            }
+            map.bounds = b ?? map.bounds;
+            return map;
+        }
+        visible(b) { const seen = new Set(), out = []; for (let bx = Math.floor(b.x0 / WORLD_MAP_BUCKET_SIZE); bx <= Math.floor(b.x1 / WORLD_MAP_BUCKET_SIZE); bx++)
+            for (let by = Math.floor(b.y0 / WORLD_MAP_BUCKET_SIZE); by <= Math.floor(b.y1 / WORLD_MAP_BUCKET_SIZE); by++)
+                for (const i of this.buckets.get(`${bx},${by}`) ?? []) {
+                    if (seen.has(i))
+                        continue;
+                    seen.add(i);
+                    const f = this.features[i];
+                    if (wmIntersects(f.bounds, b))
+                        out.push(f);
+                } return out; }
     }
     PZODT.WorldMapOverview = WorldMapOverview;
     class WorldMapCanvasPicker {
-        constructor(canvas) { this.canvas = canvas; this.data = null; this.selectedX = 0; this.selectedY = 0; this.mode = 'area'; this.areaWidth = 48; this.areaHeight = 48; this.onHover = null; this.onSelect = null; this.centerX = 0; this.centerY = 0; this.scale = .05; this.fitScale = .05; this.raf = 0; this.dragging = false; this.moved = false; this.downX = 0; this.downY = 0; this.lastX = 0; this.lastY = 0; canvas.addEventListener('pointerdown', e => this.pointerDown(e)); canvas.addEventListener('pointermove', e => this.pointerMove(e)); canvas.addEventListener('pointerup', e => this.pointerUp(e)); canvas.addEventListener('pointercancel', e => this.pointerUp(e)); canvas.addEventListener('wheel', e => this.wheel(e), { passive: false }); }
+        constructor(canvas) {
+            this.canvas = canvas;
+            this.data = null;
+            this.selectedX = 0;
+            this.selectedY = 0;
+            this.mode = 'area';
+            this.areaWidth = 48;
+            this.areaHeight = 48;
+            this.onHover = null;
+            this.onSelect = null;
+            this.centerX = 0;
+            this.centerY = 0;
+            this.scale = .05;
+            this.fitScale = .05;
+            this.raf = 0;
+            this.dragging = false;
+            this.moved = false;
+            this.downX = 0;
+            this.downY = 0;
+            this.lastX = 0;
+            this.lastY = 0;
+            canvas.addEventListener('pointerdown', e => this.pointerDown(e));
+            canvas.addEventListener('pointermove', e => this.pointerMove(e));
+            canvas.addEventListener('pointerup', e => this.pointerUp(e));
+            canvas.addEventListener('pointercancel', e => this.pointerUp(e));
+            canvas.addEventListener('wheel', e => this.wheel(e), { passive: false });
+        }
         setData(data, x, y) { this.data = data; this.resize(); const b = data.bounds, w = Math.max(1, b.x1 - b.x0), h = Math.max(1, b.y1 - b.y0), cw = Math.max(1, this.canvas.clientWidth), ch = Math.max(1, this.canvas.clientHeight); this.fitScale = Math.max(.005, Math.min(cw / w, ch / h) * .92); this.centerX = Number.isFinite(x) ? x : (b.x0 + b.x1) / 2; this.centerY = Number.isFinite(y) ? y : (b.y0 + b.y1) / 2; this.scale = Math.max(this.fitScale, Math.min(.16, this.fitScale * 4)); this.setSelection(x, y); this.request(); }
-        setSelection(x, y) { if (Number.isFinite(x)) this.selectedX = Math.round(x); if (Number.isFinite(y)) this.selectedY = Math.round(y); this.request(); }
+        setSelection(x, y) { if (Number.isFinite(x))
+            this.selectedX = Math.round(x); if (Number.isFinite(y))
+            this.selectedY = Math.round(y); this.request(); }
         setPreview(mode, w, h) { this.mode = mode; this.areaWidth = Math.max(1, Math.min(300, Math.round(w) || 48)); this.areaHeight = Math.max(1, Math.min(300, Math.round(h) || 48)); this.request(); }
-        resize() { const dpr = Math.min(2, devicePixelRatio || 1), w = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), h = Math.max(1, Math.round(this.canvas.clientHeight * dpr)); if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; } this.request(); }
+        resize() { const dpr = Math.min(2, devicePixelRatio || 1), w = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), h = Math.max(1, Math.round(this.canvas.clientHeight * dpr)); if (this.canvas.width !== w || this.canvas.height !== h) {
+            this.canvas.width = w;
+            this.canvas.height = h;
+        } this.request(); }
         cssSize() { return { w: Math.max(1, this.canvas.clientWidth), h: Math.max(1, this.canvas.clientHeight), dpr: this.canvas.width / Math.max(1, this.canvas.clientWidth) }; }
         screenToWorld(sx, sy) { const { w, h } = this.cssSize(); return { x: this.centerX + (sx - w / 2) / this.scale, y: this.centerY + (sy - h / 2) / this.scale }; }
-        request() { if (this.raf) return; this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
-        pointerDown(e) { if (e.button !== 0 && e.button !== 1) return; this.dragging = true; this.moved = false; this.downX = this.lastX = e.clientX; this.downY = this.lastY = e.clientY; this.canvas.setPointerCapture(e.pointerId); }
-        pointerMove(e) { const r = this.canvas.getBoundingClientRect(), p = this.screenToWorld(e.clientX - r.left, e.clientY - r.top); this.onHover?.(Math.round(p.x), Math.round(p.y)); if (!this.dragging) return; const dx = e.clientX - this.lastX, dy = e.clientY - this.lastY; if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 4) this.moved = true; this.centerX -= dx / this.scale; this.centerY -= dy / this.scale; this.lastX = e.clientX; this.lastY = e.clientY; this.request(); }
-        pointerUp(e) { if (!this.dragging) return; this.dragging = false; try { this.canvas.releasePointerCapture(e.pointerId); } catch {} if (!this.moved && e.button === 0) { const r = this.canvas.getBoundingClientRect(), p = this.screenToWorld(e.clientX - r.left, e.clientY - r.top); this.selectedX = Math.round(p.x); this.selectedY = Math.round(p.y); this.onSelect?.(this.selectedX, this.selectedY); this.request(); } }
-        wheel(e) { if (!this.data) return; e.preventDefault(); const r = this.canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, before = this.screenToWorld(sx, sy), min = Math.max(.003, this.fitScale * .55), max = 4; this.scale = Math.max(min, Math.min(max, this.scale * (e.deltaY < 0 ? 1.18 : 1 / 1.18))); const after = this.screenToWorld(sx, sy); this.centerX += before.x - after.x; this.centerY += before.y - after.y; this.request(); }
-        drawFeature(ctx, f) { const p = f.points; if (!p.length) return; ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y); for (let i = 1; i < p.length; i++) ctx.lineTo(p[i].x, p[i].y); if (f.kind === 'building' || f.kind === 'water' || f.kind === 'road') ctx.closePath(); if (f.kind === 'water') { ctx.fillStyle = '#315d78'; ctx.fill(); } else if (f.kind === 'road') { ctx.fillStyle = '#555d62'; ctx.fill(); if (this.scale > .08) { ctx.strokeStyle = '#737c82'; ctx.lineWidth = .7 / this.scale; ctx.stroke(); } } else if (f.kind === 'building') { ctx.fillStyle = '#8a8175'; ctx.fill(); if (this.scale > .06) { ctx.strokeStyle = '#b0a598'; ctx.lineWidth = .6 / this.scale; ctx.stroke(); } } else { ctx.strokeStyle = '#9c8f6b'; ctx.lineWidth = Math.max(1.2 / this.scale, 1); ctx.stroke(); } }
-        draw() { const ctx = this.canvas.getContext('2d'); if (!ctx) return; const { w, h, dpr } = this.cssSize(), light = document.body.classList.contains('lightMode'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = light ? '#e8ece8' : '#11171a'; ctx.fillRect(0, 0, w, h); if (!this.data) { ctx.fillStyle = light ? '#50606a' : '#9aa9b3'; ctx.font = '13px system-ui'; ctx.textAlign = 'center'; ctx.fillText('No local world map loaded.', w / 2, h / 2); return; } ctx.save(); ctx.translate(w / 2, h / 2); ctx.scale(this.scale, this.scale); ctx.translate(-this.centerX, -this.centerY); const pad = 30 / this.scale, v = { x0: this.centerX - w / (2 * this.scale) - pad, y0: this.centerY - h / (2 * this.scale) - pad, x1: this.centerX + w / (2 * this.scale) + pad, y1: this.centerY + h / (2 * this.scale) + pad }, visible = this.data.visible(v); for (const kind of ['water', 'road', 'building', 'railway']) for (const f of visible) if (f.kind === kind) this.drawFeature(ctx, f); if (this.mode === 'area') { const x0 = this.selectedX - Math.floor(this.areaWidth / 2), y0 = this.selectedY - Math.floor(this.areaHeight / 2); ctx.fillStyle = 'rgba(62,160,214,.12)'; ctx.strokeStyle = '#49a9df'; ctx.lineWidth = 2 / this.scale; ctx.fillRect(x0, y0, this.areaWidth, this.areaHeight); ctx.strokeRect(x0, y0, this.areaWidth, this.areaHeight); } const cross = 9 / this.scale; ctx.strokeStyle = '#f0b64b'; ctx.lineWidth = 2 / this.scale; ctx.beginPath(); ctx.moveTo(this.selectedX - cross, this.selectedY); ctx.lineTo(this.selectedX + cross, this.selectedY); ctx.moveTo(this.selectedX, this.selectedY - cross); ctx.lineTo(this.selectedX, this.selectedY + cross); ctx.stroke(); ctx.beginPath(); ctx.arc(this.selectedX, this.selectedY, 3.5 / this.scale, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+        request() { if (this.raf)
+            return; this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
+        pointerDown(e) { if (e.button !== 0 && e.button !== 1)
+            return; this.dragging = true; this.moved = false; this.downX = this.lastX = e.clientX; this.downY = this.lastY = e.clientY; this.canvas.setPointerCapture(e.pointerId); }
+        pointerMove(e) { const r = this.canvas.getBoundingClientRect(), p = this.screenToWorld(e.clientX - r.left, e.clientY - r.top); this.onHover?.(Math.round(p.x), Math.round(p.y)); if (!this.dragging)
+            return; const dx = e.clientX - this.lastX, dy = e.clientY - this.lastY; if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > 4)
+            this.moved = true; this.centerX -= dx / this.scale; this.centerY -= dy / this.scale; this.lastX = e.clientX; this.lastY = e.clientY; this.request(); }
+        pointerUp(e) { if (!this.dragging)
+            return; this.dragging = false; try {
+            this.canvas.releasePointerCapture(e.pointerId);
+        }
+        catch { } if (!this.moved && e.button === 0) {
+            const r = this.canvas.getBoundingClientRect(), p = this.screenToWorld(e.clientX - r.left, e.clientY - r.top);
+            this.selectedX = Math.round(p.x);
+            this.selectedY = Math.round(p.y);
+            this.onSelect?.(this.selectedX, this.selectedY);
+            this.request();
+        } }
+        wheel(e) { if (!this.data)
+            return; e.preventDefault(); const r = this.canvas.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top, before = this.screenToWorld(sx, sy), min = Math.max(.003, this.fitScale * .55), max = 4; this.scale = Math.max(min, Math.min(max, this.scale * (e.deltaY < 0 ? 1.18 : 1 / 1.18))); const after = this.screenToWorld(sx, sy); this.centerX += before.x - after.x; this.centerY += before.y - after.y; this.request(); }
+        drawFeature(ctx, f) { const p = f.points; if (!p.length)
+            return; ctx.beginPath(); ctx.moveTo(p[0].x, p[0].y); for (let i = 1; i < p.length; i++)
+            ctx.lineTo(p[i].x, p[i].y); if (f.kind === 'building' || f.kind === 'water' || f.kind === 'road')
+            ctx.closePath(); if (f.kind === 'water') {
+            ctx.fillStyle = '#315d78';
+            ctx.fill();
+        }
+        else if (f.kind === 'road') {
+            ctx.fillStyle = '#555d62';
+            ctx.fill();
+            if (this.scale > .08) {
+                ctx.strokeStyle = '#737c82';
+                ctx.lineWidth = .7 / this.scale;
+                ctx.stroke();
+            }
+        }
+        else if (f.kind === 'building') {
+            ctx.fillStyle = '#8a8175';
+            ctx.fill();
+            if (this.scale > .06) {
+                ctx.strokeStyle = '#b0a598';
+                ctx.lineWidth = .6 / this.scale;
+                ctx.stroke();
+            }
+        }
+        else {
+            ctx.strokeStyle = '#9c8f6b';
+            ctx.lineWidth = Math.max(1.2 / this.scale, 1);
+            ctx.stroke();
+        } }
+        draw() { const ctx = this.canvas.getContext('2d'); if (!ctx)
+            return; const { w, h, dpr } = this.cssSize(), light = document.body.classList.contains('lightMode'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = light ? '#e8ece8' : '#11171a'; ctx.fillRect(0, 0, w, h); if (!this.data) {
+            ctx.fillStyle = light ? '#50606a' : '#9aa9b3';
+            ctx.font = '13px system-ui';
+            ctx.textAlign = 'center';
+            ctx.fillText('No local world map loaded.', w / 2, h / 2);
+            return;
+        } ctx.save(); ctx.translate(w / 2, h / 2); ctx.scale(this.scale, this.scale); ctx.translate(-this.centerX, -this.centerY); const pad = 30 / this.scale, v = { x0: this.centerX - w / (2 * this.scale) - pad, y0: this.centerY - h / (2 * this.scale) - pad, x1: this.centerX + w / (2 * this.scale) + pad, y1: this.centerY + h / (2 * this.scale) + pad }, visible = this.data.visible(v); for (const kind of ['water', 'road', 'building', 'railway'])
+            for (const f of visible)
+                if (f.kind === kind)
+                    this.drawFeature(ctx, f); if (this.mode === 'area') {
+            const x0 = this.selectedX - Math.floor(this.areaWidth / 2), y0 = this.selectedY - Math.floor(this.areaHeight / 2);
+            ctx.fillStyle = 'rgba(62,160,214,.12)';
+            ctx.strokeStyle = '#49a9df';
+            ctx.lineWidth = 2 / this.scale;
+            ctx.fillRect(x0, y0, this.areaWidth, this.areaHeight);
+            ctx.strokeRect(x0, y0, this.areaWidth, this.areaHeight);
+        } const cross = 9 / this.scale; ctx.strokeStyle = '#f0b64b'; ctx.lineWidth = 2 / this.scale; ctx.beginPath(); ctx.moveTo(this.selectedX - cross, this.selectedY); ctx.lineTo(this.selectedX + cross, this.selectedY); ctx.moveTo(this.selectedX, this.selectedY - cross); ctx.lineTo(this.selectedX, this.selectedY + cross); ctx.stroke(); ctx.beginPath(); ctx.arc(this.selectedX, this.selectedY, 3.5 / this.scale, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
     }
     PZODT.WorldMapCanvasPicker = WorldMapCanvasPicker;
 })(PZODT || (PZODT = {}));
-
 var PZODT;
 (function (PZODT) {
     const SPATIAL_CHUNK_SIZE = 16;
@@ -1163,8 +1402,20 @@ var PZODT;
                 continue;
             this.assets.bitmap(a.sourceId).then(b => { this.ghostBitmaps.set(a.sourceId, b); this.request(); }).catch(() => { });
         } this.request(); }
-        clearPlacementGhost() { if (!this.placementGhost.length) return; this.placementGhost = []; this.request(); }
-        setDynamicWallCells(cells) { let same = cells.size === this.dynamicWallCells.size; if (same) for (const k of cells) if (!this.dynamicWallCells.has(k)) { same = false; break; } if (same) return; const changed = new Set([...this.dynamicWallCells, ...cells]); this.dynamicWallCells = new Set(cells); for (const k of changed) { const [z, x, y] = k.split(':').map(Number); if (!Number.isFinite(z) || !Number.isFinite(x) || !Number.isFinite(y)) continue; this.dirtyChunks.add(this.chunkKey(z, Math.floor(x / SPATIAL_CHUNK_SIZE), Math.floor(y / SPATIAL_CHUNK_SIZE))); } this.request(); }
+        clearPlacementGhost() { if (!this.placementGhost.length)
+            return; this.placementGhost = []; this.request(); }
+        setDynamicWallCells(cells) { let same = cells.size === this.dynamicWallCells.size; if (same)
+            for (const k of cells)
+                if (!this.dynamicWallCells.has(k)) {
+                    same = false;
+                    break;
+                } if (same)
+            return; const changed = new Set([...this.dynamicWallCells, ...cells]); this.dynamicWallCells = new Set(cells); for (const k of changed) {
+            const [z, x, y] = k.split(':').map(Number);
+            if (!Number.isFinite(z) || !Number.isFinite(x) || !Number.isFinite(y))
+                continue;
+            this.dirtyChunks.add(this.chunkKey(z, Math.floor(x / SPATIAL_CHUNK_SIZE), Math.floor(y / SPATIAL_CHUNK_SIZE)));
+        } this.request(); }
         resetTextures() { this.textureEpoch++; for (const t of this.resolved.values())
             this.gl.deleteTexture(t.tex); this.textures.clear(); this.resolved.clear(); this.request(); }
         assetsChanged() { this.ghostBitmaps.clear(); this.resetTextures(); this.invalidateAllGeometry(); }
@@ -1247,7 +1498,10 @@ var PZODT;
                     const k = m.key(x, y), stack = base?.get(k);
                     if (stack)
                         for (let i = 0; i < stack.length; i++) {
-                            const n = stack[i], category = this.classify(n); if ((category === 'Wall' || category === 'Doors & Windows') && this.dynamicWallCells.has(`${z}:${x}:${y}`)) continue; const a = this.assets.resolveAsset(n, originX + x, originY + y);
+                            const n = stack[i], category = this.classify(n);
+                            if ((category === 'Wall' || category === 'Doors & Windows') && this.dynamicWallCells.has(`${z}:${x}:${y}`))
+                                continue;
+                            const a = this.assets.resolveAsset(n, originX + x, originY + y);
                             if (!a)
                                 continue;
                             cmds.push({ a, x, y, order: this.order(z, x, y, i), diag: x + y, ownerId: 'base', category, lift: 0, height: 0 });
@@ -1260,8 +1514,11 @@ var PZODT;
                 for (let y = y0; y < y1; y++)
                     for (let x = x0; x < x1; x++) {
                         const n = l.get(x, y, m.width);
-                        if (!n) continue;
-                        const category = this.classify(n); if ((category === 'Wall' || category === 'Doors & Windows') && this.dynamicWallCells.has(`${z}:${x}:${y}`)) continue;
+                        if (!n)
+                            continue;
+                        const category = this.classify(n);
+                        if ((category === 'Wall' || category === 'Doors & Windows') && this.dynamicWallCells.has(`${z}:${x}:${y}`))
+                            continue;
                         const a = this.assets.resolveAsset(n, originX + x, originY + y);
                         if (!a)
                             continue;
@@ -1422,7 +1679,8 @@ var PZODT;
                 c.stroke();
                 c.setLineDash([]);
             }
-            const gridAlpha = Math.max(.04, Math.min(.105, .045 + this.camera.zoom * .04)); drawGrid(z, this.nightMode ? `rgba(190,210,220,${gridAlpha})` : `rgba(45,65,75,${gridAlpha})`);
+            const gridAlpha = Math.max(.04, Math.min(.105, .045 + this.camera.zoom * .04));
+            drawGrid(z, this.nightMode ? `rgba(190,210,220,${gridAlpha})` : `rgba(45,65,75,${gridAlpha})`);
             if (this.hover) {
                 if (z !== 0) {
                     const lower = z > 0 ? z - 1 : z + 1, lp = this.tileToWorld(this.hover.x, this.hover.y, lower), hp = this.tileToWorld(this.hover.x, this.hover.y, z);
@@ -1501,7 +1759,8 @@ var PZODT;
             this.onEraseCandidates = () => { };
             this.bind();
         }
-        setTool(t) { this.tool = t; if (t === 'rect' && this.selectedFurniture && (this.catalog.entry(this.selectedFurniture, this.furnitureOrient)?.cells.length ?? 0) !== 1) this.onStatus('Rectangle supports 1×1 objects only.'); this.refreshPlacementGhost(); this.onSelection(); }
+        setTool(t) { this.tool = t; if (t === 'rect' && this.selectedFurniture && (this.catalog.entry(this.selectedFurniture, this.furnitureOrient)?.cells.length ?? 0) !== 1)
+            this.onStatus('Rectangle supports 1×1 objects only.'); this.refreshPlacementGhost(); this.onSelection(); }
         setPlacementHeight(height) { this.placementHeight = Math.max(0, Math.min(128, Math.round(Number(height) || 0))); this.refreshPlacementGhost(); this.onSelection(); }
         selectAsset(n) { this.selectedAsset = n; this.selectedFurniture = null; this.selectedContext = null; this.tool = 'pencil'; this.placementHeight = 0; this.refreshPlacementGhost(); this.onSelection(); }
         selectFurniture(d) { this.selectedFurniture = d; this.selectedAsset = null; this.selectedContext = null; this.tool = 'furniture'; this.placementHeight = 0; this.furnitureOrient = d.entries.find(e => e.orient === 'N')?.orient ?? d.entries[0]?.orient ?? 'N'; this.refreshPlacementGhost(); this.onSelection(); }
@@ -1635,9 +1894,33 @@ var PZODT;
         assetAvailable(name, x, y) { const w = this.worldPoint(x, y); return !!this.catalog.assets.resolveAsset(name, w.x, w.y); }
         updatePlacementGhost(p) {
             const m = this.map();
-            if ((this.tool === 'furniture' || this.tool === 'pencil') && this.selectedFurniture) { const e = this.catalog.entry(this.selectedFurniture, this.furnitureOrient); if (!e) { this.renderer.clearPlacementGhost(); return; } const cells = e.cells.map(([dx, dy, name]) => { const x = p.x + dx, y = p.y + dy; return { x, y, z: m.currentLevel, name, valid: x >= 0 && y >= 0 && x < m.width && y < m.height && this.assetAvailable(name, x, y), height: this.placementHeight }; }); this.renderer.setPlacementGhost(cells); return; }
-            if (this.tool === 'rect') { const e = this.selectedFurniture ? this.catalog.entry(this.selectedFurniture, this.furnitureOrient) : null, single = e?.cells.length === 1 ? e.cells[0] : null, name = this.selectedAsset ?? single?.[2]; if (name) { const dx = single?.[0] ?? 0, dy = single?.[1] ?? 0, a = this.rectStart ?? p, x0 = Math.min(a.x, p.x), x1 = Math.max(a.x, p.x), y0 = Math.min(a.y, p.y), y1 = Math.max(a.y, p.y), cells = []; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const tx = x + dx, ty = y + dy; cells.push({ x: tx, y: ty, z: m.currentLevel, name, valid: tx >= 0 && ty >= 0 && tx < m.width && ty < m.height && this.assetAvailable(name, tx, ty), height: this.placementHeight }); } this.renderer.setPlacementGhost(cells); return; } }
-            if (this.tool === 'pencil' && this.selectedAsset) { this.renderer.setPlacementGhost([{ x: p.x, y: p.y, z: m.currentLevel, name: this.selectedAsset, valid: this.valid(p) && this.assetAvailable(this.selectedAsset, p.x, p.y), height: this.placementHeight }]); return; }
+            if ((this.tool === 'furniture' || this.tool === 'pencil') && this.selectedFurniture) {
+                const e = this.catalog.entry(this.selectedFurniture, this.furnitureOrient);
+                if (!e) {
+                    this.renderer.clearPlacementGhost();
+                    return;
+                }
+                const cells = e.cells.map(([dx, dy, name]) => { const x = p.x + dx, y = p.y + dy; return { x, y, z: m.currentLevel, name, valid: x >= 0 && y >= 0 && x < m.width && y < m.height && this.assetAvailable(name, x, y), height: this.placementHeight }; });
+                this.renderer.setPlacementGhost(cells);
+                return;
+            }
+            if (this.tool === 'rect') {
+                const e = this.selectedFurniture ? this.catalog.entry(this.selectedFurniture, this.furnitureOrient) : null, single = e?.cells.length === 1 ? e.cells[0] : null, name = this.selectedAsset ?? single?.[2];
+                if (name) {
+                    const dx = single?.[0] ?? 0, dy = single?.[1] ?? 0, a = this.rectStart ?? p, x0 = Math.min(a.x, p.x), x1 = Math.max(a.x, p.x), y0 = Math.min(a.y, p.y), y1 = Math.max(a.y, p.y), cells = [];
+                    for (let y = y0; y <= y1; y++)
+                        for (let x = x0; x <= x1; x++) {
+                            const tx = x + dx, ty = y + dy;
+                            cells.push({ x: tx, y: ty, z: m.currentLevel, name, valid: tx >= 0 && ty >= 0 && tx < m.width && ty < m.height && this.assetAvailable(name, tx, ty), height: this.placementHeight });
+                        }
+                    this.renderer.setPlacementGhost(cells);
+                    return;
+                }
+            }
+            if (this.tool === 'pencil' && this.selectedAsset) {
+                this.renderer.setPlacementGhost([{ x: p.x, y: p.y, z: m.currentLevel, name: this.selectedAsset, valid: this.valid(p) && this.assetAvailable(this.selectedAsset, p.x, p.y), height: this.placementHeight }]);
+                return;
+            }
             this.renderer.clearPlacementGhost();
         }
         layerChange(l, x, y, after, afterHeight = 0) { const m = this.map(), before = l.get(x, y, m.width), beforeHeight = l.placementHeight(x, y, m.width), key = `L:${l.id}:${x}:${y}`, old = this.changes.get(key), h = Math.max(0, Math.min(128, Math.round(Number(afterHeight) || 0))); if (old) {
@@ -1670,7 +1953,33 @@ var PZODT;
                 this.onChanged();
             }
         }
-        rect(a, b) { const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y); if (this.selectedAsset) { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) this.paint({ x, y }, false); } else if (this.selectedFurniture) { const e = this.catalog.entry(this.selectedFurniture, this.furnitureOrient), single = e?.cells.length === 1 ? e.cells[0] : null; if (!single) { this.onStatus('Rectangle supports 1×1 objects only.'); return; } const [dx, dy, name] = single, m = this.map(); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const tx = x + dx, ty = y + dy; if (tx < 0 || ty < 0 || tx >= m.width || ty >= m.height || !this.assetAvailable(name, tx, ty)) continue; const already = m.layers.some(l => l.level === m.currentLevel && l.get(tx, ty, m.width) === name) || m.stack(m.currentLevel, tx, ty).includes(name); if (already) continue; const target = m.findStackLayer(this.classifier(name), m.currentLevel, [{ x: tx, y: ty }], true, true); if (target) this.layerChange(target, tx, ty, name, this.placementHeight); } } else return; this.renderer.request(); this.onChanged(); }
+        rect(a, b) { const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y); if (this.selectedAsset) {
+            for (let y = y0; y <= y1; y++)
+                for (let x = x0; x <= x1; x++)
+                    this.paint({ x, y }, false);
+        }
+        else if (this.selectedFurniture) {
+            const e = this.catalog.entry(this.selectedFurniture, this.furnitureOrient), single = e?.cells.length === 1 ? e.cells[0] : null;
+            if (!single) {
+                this.onStatus('Rectangle supports 1×1 objects only.');
+                return;
+            }
+            const [dx, dy, name] = single, m = this.map();
+            for (let y = y0; y <= y1; y++)
+                for (let x = x0; x <= x1; x++) {
+                    const tx = x + dx, ty = y + dy;
+                    if (tx < 0 || ty < 0 || tx >= m.width || ty >= m.height || !this.assetAvailable(name, tx, ty))
+                        continue;
+                    const already = m.layers.some(l => l.level === m.currentLevel && l.get(tx, ty, m.width) === name) || m.stack(m.currentLevel, tx, ty).includes(name);
+                    if (already)
+                        continue;
+                    const target = m.findStackLayer(this.classifier(name), m.currentLevel, [{ x: tx, y: ty }], true, true);
+                    if (target)
+                        this.layerChange(target, tx, ty, name, this.placementHeight);
+                }
+        }
+        else
+            return; this.renderer.request(); this.onChanged(); }
         candidatesAt(p, includeFiltered = false) { const m = this.map(), items = []; for (let i = m.layers.length - 1; i >= 0; i--) {
             const l = m.layers[i];
             if (l.level !== m.currentLevel)
@@ -1698,7 +2007,10 @@ var PZODT;
                 return;
             }
         } this.onPickCandidates(items, p); }
-        debug(p) { const items = this.candidatesAt(p, true); if (!items.length) { this.onStatus('Nothing to debug on this cell.'); return; } this.onDebugCandidates(items, p); }
+        debug(p) { const items = this.candidatesAt(p, true); if (!items.length) {
+            this.onStatus('Nothing to debug on this cell.');
+            return;
+        } this.onDebugCandidates(items, p); }
         requestErase(p) { const items = this.candidatesAt(p); if (!items.length) {
             this.onStatus('Nothing visible to erase on this cell.');
             return;
@@ -1795,7 +2107,86 @@ var PZODT;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
-    const APP_VERSION = '1.2.0';
+    PZODT.MAX_MEDIA_FILES = 100000;
+    PZODT.MAX_MEDIA_BYTES = 16 * 1024 * 1024 * 1024;
+    class LocalMediaFolder {
+        static supported() { return typeof window.showDirectoryPicker === 'function' && typeof indexedDB !== 'undefined'; }
+        static async choose() {
+            return window.showDirectoryPicker({ mode: 'read', id: 'pzodt-media' });
+        }
+        static async database() {
+            return new Promise((resolve, reject) => {
+                const r = indexedDB.open('pzodt-local-media', 1);
+                r.onupgradeneeded = () => { r.result.createObjectStore('settings'); };
+                r.onerror = () => reject(r.error);
+                r.onsuccess = () => resolve(r.result);
+                r.onblocked = () => reject(new Error('Local media storage is blocked by another tab.'));
+            });
+        }
+        static async remembered() {
+            const db = await this.database();
+            try {
+                return await new Promise((resolve, reject) => {
+                    const t = db.transaction('settings', 'readonly'), r = t.objectStore('settings').get('folder');
+                    t.onabort = () => reject(t.error);
+                    r.onerror = () => reject(r.error);
+                    r.onsuccess = () => resolve(r.result?.kind === 'directory' ? r.result : null);
+                });
+            }
+            finally {
+                db.close();
+            }
+        }
+        static async remember(folder) {
+            const db = await this.database();
+            try {
+                await new Promise((resolve, reject) => {
+                    const t = db.transaction('settings', 'readwrite'), store = t.objectStore('settings');
+                    t.oncomplete = () => resolve();
+                    t.onabort = () => reject(t.error);
+                    t.onerror = () => reject(t.error);
+                    if (folder)
+                        store.put(folder, 'folder');
+                    else
+                        store.delete('folder');
+                });
+            }
+            finally {
+                db.close();
+            }
+        }
+        static async files(folder) {
+            const files = [];
+            let count = 0, bytes = 0;
+            async function traverse(dir, prefix, depth) {
+                if (depth > 64)
+                    throw new Error('The selected folder has too many nested directories.');
+                for await (const h of dir.values()) {
+                    if (++count > PZODT.MAX_MEDIA_FILES)
+                        throw new Error('The selected folder contains too many entries. Select the media folder itself.');
+                    if (h.kind === 'directory') {
+                        await traverse(h, prefix + h.name + '/', depth + 1);
+                        continue;
+                    }
+                    if (!/\.(png|pack|tiles|lotheader|lotpack)$/i.test(h.name) && !/^worldmap\.xml$/i.test(h.name))
+                        continue;
+                    const f = await h.getFile();
+                    bytes += f.size;
+                    if (bytes > PZODT.MAX_MEDIA_BYTES)
+                        throw new Error('The selected media folder exceeds the browser safety limit.');
+                    Object.defineProperty(f, 'webkitRelativePath', { value: prefix + f.name, configurable: true });
+                    files.push(f);
+                }
+            }
+            await traverse(folder, folder.name + '/', 0);
+            return files;
+        }
+    }
+    PZODT.LocalMediaFolder = LocalMediaFolder;
+})(PZODT || (PZODT = {}));
+var PZODT;
+(function (PZODT) {
+    const APP_VERSION = '1.4.0-dev';
     const el = (id) => document.getElementById(id);
     const storeGet = (k) => { try {
         return localStorage.getItem(k);
@@ -1836,6 +2227,8 @@ var PZODT;
             this.furnitureToken = 0;
             this.furnitureObserver = null;
             this.heightPresets = [{ label: 'Floor', height: 0, count: 0 }];
+            this.mediaBusy = false;
+            this.rememberedFolder = null;
             this.pendingEraseCandidates = [];
             this.lastDebugText = '';
             this.dynamicWallRoomKey = '';
@@ -1892,6 +2285,7 @@ var PZODT;
             this.dynamicWallToggle.checked = storeGet('pzodt.dynamicWallFilter') === '1';
             setTimeout(() => this.renderer.center(), 50);
             this.configureRelease();
+            void this.restoreMediaFolder();
             if (storeGet('pzodt.tutorialSeen') !== '1')
                 setTimeout(() => this.openTutorial(), 0);
         }
@@ -1904,7 +2298,7 @@ var PZODT;
             loadStatus.textContent = message;
         }
         else if (state === 'needed') {
-            notice.textContent = 'Start by selecting your Project Zomboid media folder: steamapps/common/ProjectZomboid/media. Select the media folder itself, not the ProjectZomboid folder. Your game files are read locally in the browser and are never uploaded.';
+            notice.textContent = 'Start by selecting your Project Zomboid media folder: steamapps/common/ProjectZomboid/media. Select the media folder itself, not the ProjectZomboid folder. Your game files are read locally in the browser and are never uploaded. Supported browsers can remember your folder for future visits.';
             loadStatus.textContent = 'Select the Project Zomboid media folder, usually steamapps/common/ProjectZomboid/media.';
         }
         else if (ready) {
@@ -1917,8 +2311,8 @@ var PZODT;
             el('undoBtn').onclick = () => this.editor.undo();
             el('redoBtn').onclick = () => this.editor.redo();
             el('newMapBtn').onclick = () => this.newMap();
-            el('chooseMediaBtn').onclick = () => el('mediaInput').click();
-            el('mediaNoticeChooseBtn').onclick = () => el('mediaInput').click();
+            el('chooseMediaBtn').onclick = () => void this.chooseMediaFolder();
+            el('mediaNoticeChooseBtn').onclick = () => void this.chooseMediaFolder();
             el('loadLocationBtn').onclick = () => this.openLoadDialog();
             el('saveJsonBtn').onclick = () => save('pz-online-decoration.json', new Blob([JSON.stringify({ map: this.map.toJSON(), filters: Object.fromEntries(this.filters) })], { type: 'application/json' }));
             el('openJsonBtn').onclick = () => el('jsonInput').click();
@@ -1930,7 +2324,8 @@ var PZODT;
             el('tutorialBtn').onclick = () => { el('settingsDialog').close(); this.openTutorial(); };
             el('tutorialCloseBtn').onclick = el('tutorialDoneBtn').onclick = () => this.closeTutorial();
             document.querySelectorAll('[data-tutorial-tab]').forEach(b => b.onclick = () => this.setTutorialTab((b.dataset.tutorialTab || 'windows')));
-            for (const id of ['tutorialChooseWindowsBtn', 'tutorialChooseMacBtn']) el(id).onclick = () => { this.closeTutorial(); el('mediaInput').click(); };
+            for (const id of ['tutorialChooseWindowsBtn', 'tutorialChooseMacBtn'])
+                el(id).onclick = () => { this.closeTutorial(); void this.chooseMediaFolder(); };
             el('creditsBtn').onclick = () => { el('settingsDialog').close(); el('creditsDialog').showModal(); };
             el('creditsCloseBtn').onclick = el('creditsDoneBtn').onclick = () => el('creditsDialog').close();
             el('feedbackBtn').onclick = () => this.openFeedbackDialog();
@@ -1968,11 +2363,14 @@ var PZODT;
             el('eraseCloseBtn').onclick = el('eraseCancelBtn').onclick = () => el('eraseDialog').close();
             el('eraseSelectedBtn').onclick = () => this.confirmEraseSelection();
             this.dynamicWallToggle.onchange = () => { storeSet('pzodt.dynamicWallFilter', this.dynamicWallToggle.checked ? '1' : '0'); this.updateDynamicWallsAt(this.renderer.hover); };
-            el('mediaInput').onchange = e => this.mediaSelected(e);
+            el('reconnectMediaBtn').onclick = () => void this.reconnectMediaFolder();
+            el('forgetMediaBtn').onclick = () => void this.forgetMediaFolder();
+            el('mediaInput').onchange = e => void this.mediaSelected(e);
             el('jsonInput').onchange = e => this.jsonSelected(e);
             addEventListener('resize', () => { if (el('worldMapDialog').open)
                 this.worldMapPicker.resize(); });
-            this.renderer.overlay.addEventListener('pointermove', e => { const r = this.renderer.overlay.getBoundingClientRect(), p = this.renderer.screenToTile(e.clientX - r.left, e.clientY - r.top, this.map.currentLevel), ox = Number(this.map.properties['pzodt.worldOriginX']), oy = Number(this.map.properties['pzodt.worldOriginY']); this.coords.textContent = Number.isFinite(ox) && Number.isFinite(oy) ? `local ${p.x},${p.y} · world ${ox + p.x},${oy + p.y},${this.map.currentLevel}` : `x ${p.x} · y ${p.y} · Z ${this.map.currentLevel}`; this.updateDynamicWallsAt(p); }); this.renderer.overlay.addEventListener('pointerleave', () => this.updateDynamicWallsAt(null));
+            this.renderer.overlay.addEventListener('pointermove', e => { const r = this.renderer.overlay.getBoundingClientRect(), p = this.renderer.screenToTile(e.clientX - r.left, e.clientY - r.top, this.map.currentLevel), ox = Number(this.map.properties['pzodt.worldOriginX']), oy = Number(this.map.properties['pzodt.worldOriginY']); this.coords.textContent = Number.isFinite(ox) && Number.isFinite(oy) ? `local ${p.x},${p.y} · world ${ox + p.x},${oy + p.y},${this.map.currentLevel}` : `x ${p.x} · y ${p.y} · Z ${this.map.currentLevel}`; this.updateDynamicWallsAt(p); });
+            this.renderer.overlay.addEventListener('pointerleave', () => this.updateDynamicWallsAt(null));
         }
         openLoadDialog() { if (!this.mediaReadySignature) {
             this.updateMediaUi('needed', 'Please choose the Project Zomboid Media folder before loading a world location.');
@@ -2025,10 +2423,50 @@ var PZODT;
         } const d = el('pickerDialog'); if (!d.open)
             d.showModal(); }
         debugPayload(c) { const name = c.name, parsed = PZODT.parseTileName(name), world = this.candidateWorld(c), classification = this.tileDefs.classifyDetailed(name, this.catalog.furnitureTiles, this.catalog.viewCategoryOverride(name)), catalogOverride = this.catalog.viewCategoryOverride(name), matches = this.catalog.matchesTile(name, false), asset = this.assets.resolveAsset(name, world.x, world.y) ?? this.assets.asset(name); return { tile: { name, displayName: this.tileDefs.displayName(name), tilesetName: parsed.tilesetName, tileIndex: parsed.tileIndex }, pickedFrom: { sourceLabel: c.sourceLabel, targetId: c.targetId, local: { x: c.x, y: c.y, z: c.z }, world: { x: world.x, y: world.y, z: c.z }, stackIndex: c.stackIndex ?? null, sourcePlacementHeight: c.placementHeight ?? 0, newPlacementHeight: this.editor.placementHeight }, viewFilter: { category: classification.category, ruleSource: classification.source, rule: classification.rule, catalogOverride, buildingTileCategories: this.tileDefs.buildingCategories(name) }, surface: this.tileDefs.surfaceInfo(name), asset: asset ? { ...asset } : null, properties: this.tileDefs.properties(name), furnitureMatches: matches.map(m => ({ group: m.group.label, groupIndex: m.groupIndex, furnitureIndex: m.furnitureIndex, definitionIndex: m.def.index, layer: m.def.layer, orientation: m.orient, selectedEntryCells: this.catalog.entry(m.def, m.orient)?.cells ?? [], allEntries: m.def.entries.map(e => ({ orientation: e.orient, cells: e.cells })) })) }; }
-        showDebugChoices(items, p) { const box = el('debugChoices'); box.replaceChildren(); el('debugPickerInfo').textContent = `Choose an object to inspect at ${p.x}, ${p.y}, Z ${this.map.currentLevel}. Filtered objects are included.`; for (const item of items) { const b = document.createElement('button'); b.type = 'button'; b.className = 'pickerChoice'; const cv = document.createElement('canvas'); cv.width = 68; cv.height = 64; const text = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small'), match = this.catalog.matchesTile(item.name, false)[0]; title.textContent = match ? this.catalog.displayName(match.def, match.group) : this.tileDefs.displayName(item.name); meta.textContent = `${item.name} · ${item.sourceLabel} · ${item.category}`; text.append(title, meta); b.append(cv, text); b.onclick = () => { el('debugPickerDialog').close(); this.showDebugInfo(item); }; box.appendChild(b); this.drawCandidatePreview(cv, item).catch(() => { }); } const d = el('debugPickerDialog'); if (!d.open) d.showModal(); }
-        showDebugInfo(item) { this.lastDebugText = JSON.stringify(this.debugPayload(item), null, 2); el('debugInfoContent').textContent = this.lastDebugText; const d = el('debugInfoDialog'); if (!d.open) d.showModal(); }
-        async copyDebugInfo() { if (!this.lastDebugText) return; try { await navigator.clipboard.writeText(this.lastDebugText); this.setStatus('Tile debug copied to clipboard.'); } catch { const ta = document.createElement('textarea'); ta.value = this.lastDebugText; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); this.setStatus('Tile debug copied to clipboard.'); } }
-        cellHasRoomOccluder(x, y, z) { const m = this.map; if (x < 0 || y < 0 || x >= m.width || y >= m.height) return false; const occludes = (n) => { const c = this.classify(n); return c === 'Wall' || c === 'Doors & Windows'; }; for (let i = m.layers.length - 1; i >= 0; i--) { const l = m.layers[i]; if (l.level !== z) continue; const n = l.get(x, y, m.width); if (n && occludes(n)) return true; } return m.stack(z, x, y).some(occludes); }
+        showDebugChoices(items, p) { const box = el('debugChoices'); box.replaceChildren(); el('debugPickerInfo').textContent = `Choose an object to inspect at ${p.x}, ${p.y}, Z ${this.map.currentLevel}. Filtered objects are included.`; for (const item of items) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'pickerChoice';
+            const cv = document.createElement('canvas');
+            cv.width = 68;
+            cv.height = 64;
+            const text = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small'), match = this.catalog.matchesTile(item.name, false)[0];
+            title.textContent = match ? this.catalog.displayName(match.def, match.group) : this.tileDefs.displayName(item.name);
+            meta.textContent = `${item.name} · ${item.sourceLabel} · ${item.category}`;
+            text.append(title, meta);
+            b.append(cv, text);
+            b.onclick = () => { el('debugPickerDialog').close(); this.showDebugInfo(item); };
+            box.appendChild(b);
+            this.drawCandidatePreview(cv, item).catch(() => { });
+        } const d = el('debugPickerDialog'); if (!d.open)
+            d.showModal(); }
+        showDebugInfo(item) { this.lastDebugText = JSON.stringify(this.debugPayload(item), null, 2); el('debugInfoContent').textContent = this.lastDebugText; const d = el('debugInfoDialog'); if (!d.open)
+            d.showModal(); }
+        async copyDebugInfo() { if (!this.lastDebugText)
+            return; try {
+            await navigator.clipboard.writeText(this.lastDebugText);
+            this.setStatus('Tile debug copied to clipboard.');
+        }
+        catch {
+            const ta = document.createElement('textarea');
+            ta.value = this.lastDebugText;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+            this.setStatus('Tile debug copied to clipboard.');
+        } }
+        cellHasRoomOccluder(x, y, z) { const m = this.map; if (x < 0 || y < 0 || x >= m.width || y >= m.height)
+            return false; const occludes = (n) => { const c = this.classify(n); return c === 'Wall' || c === 'Doors & Windows'; }; for (let i = m.layers.length - 1; i >= 0; i--) {
+            const l = m.layers[i];
+            if (l.level !== z)
+                continue;
+            const n = l.get(x, y, m.width);
+            if (n && occludes(n))
+                return true;
+        } return m.stack(z, x, y).some(occludes); }
         frontRoomOccluderCells(p) { const out = new Set(), m = this.map, z = m.currentLevel; if (!p || p.x < 0 || p.y < 0 || p.x >= m.width || p.y >= m.height)
             return out; const has = (x, y) => this.cellHasRoomOccluder(x, y, z), rooms = m.roomRegions.filter(r => r.level === z && r.rects.some(q => p.x >= q.x && p.x < q.x + q.w && p.y >= q.y && p.y < q.y + q.h)).sort((a, b) => a.rects.reduce((n, q) => n + q.w * q.h, 0) - b.rects.reduce((n, q) => n + q.w * q.h, 0)), room = rooms[0]; if (room) {
             const inside = (x, y) => room.rects.some(q => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h), addBoundary = (ix, iy, ox, oy) => { if (has(ox, oy))
@@ -2070,7 +2508,8 @@ var PZODT;
             } if (fx >= 0)
             addRun(fx, p.y, 0, 1); if (fy >= 0)
             addRun(p.x, fy, 1, 0); return out; }
-        updateDynamicWallsAt(p) { const active = this.dynamicWallToggle.checked && this.editor.tool === 'pencil', cells = active ? this.frontRoomOccluderCells(p) : new Set(), key = [...cells].sort().join('|'); if (key === this.dynamicWallRoomKey) return; this.dynamicWallRoomKey = key; this.renderer.setDynamicWallCells(cells); }
+        updateDynamicWallsAt(p) { const active = this.dynamicWallToggle.checked && this.editor.tool === 'pencil', cells = active ? this.frontRoomOccluderCells(p) : new Set(), key = [...cells].sort().join('|'); if (key === this.dynamicWallRoomKey)
+            return; this.dynamicWallRoomKey = key; this.renderer.setDynamicWallCells(cells); }
         showEraseChoices(items, p) { this.pendingEraseCandidates = items; const box = el('eraseChoices'); box.replaceChildren(); el('eraseInfo').textContent = `Choose one or more objects to erase at ${p.x}, ${p.y}, Z ${this.map.currentLevel}.`; const confirm = el('eraseSelectedBtn'); confirm.disabled = true; items.forEach((item, i) => { const row = document.createElement('label'); row.className = 'eraseChoice'; const check = document.createElement('input'); check.type = 'checkbox'; check.value = String(i); check.onchange = () => { confirm.disabled = !box.querySelector('input[type=checkbox]:checked'); }; const cv = document.createElement('canvas'); cv.width = 68; cv.height = 64; const text = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small'); const match = this.catalog.matchesTile(item.name, false)[0]; title.textContent = match ? this.catalog.displayName(match.def, match.group) : item.name; meta.textContent = match ? `${item.name} · ${item.sourceLabel} · ${item.category}` : `${item.sourceLabel} · ${item.category}`; text.append(title, meta); row.append(check, cv, text); box.appendChild(row); this.drawCandidatePreview(cv, item).catch(() => { }); }); const d = el('eraseDialog'); if (!d.open)
             d.showModal(); }
         confirmEraseSelection() { const box = el('eraseChoices'), selected = [...box.querySelectorAll('input[type=checkbox]:checked')].map(x => this.pendingEraseCandidates[+x.value]).filter((x) => !!x); if (!selected.length)
@@ -2089,18 +2528,110 @@ var PZODT;
         setTab(t) { document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === t)); el('tilesTab').classList.toggle('active', t === 'tiles'); el('furnitureTab').classList.toggle('active', t === 'furniture'); t === 'tiles' ? this.renderTiles() : this.renderFurniture(); }
         newMap() { if ((this.map.layers.some(l => l.cells.size) || [...this.map.baseStacks.values()].some(m => m.size)) && !confirm('Start a new map? Unsaved edits will be lost.'))
             return; this.map = new PZODT.PZMapModel(64, 64); this.history = new PZODT.History(); this.editor.history = this.history; this.renderer.mapReplaced(); this.refreshAll(); this.renderer.center(); }
-        async mediaSelected(e) { const inp = e.target; if (!inp.files?.length)
-            return; if (inp.files.length > 100000) {
-            this.setStatus('Media folder contains too many files to index safely.');
-            this.updateMediaUi('error', 'The selected folder contains too many files to index safely.');
-            inp.value = '';
+        updateRememberedFolderUi() { el('reconnectMediaBtn').classList.toggle('hidden', !this.rememberedFolder || !!this.mediaReadySignature || this.mediaBusy); el('forgetMediaBtn').disabled = !this.rememberedFolder || this.mediaBusy; }
+        mediaFailure(message) { this.updateMediaUi(this.mediaReadySignature ? 'ready' : 'error', message); this.setStatus(message); }
+        async restoreMediaFolder() { if (!PZODT.LocalMediaFolder.supported())
+            return; try {
+            const folder = await PZODT.LocalMediaFolder.remembered();
+            if (!folder || this.mediaBusy || this.mediaReadySignature)
+                return;
+            this.rememberedFolder = folder;
+            this.updateRememberedFolderUi();
+            const permission = await folder.queryPermission({ mode: 'read' });
+            if (this.mediaBusy || this.mediaReadySignature || this.rememberedFolder !== folder)
+                return;
+            if (permission === 'granted')
+                await this.useLocalFolder(folder, false);
+            else
+                this.mediaFailure('Saved media folder found. Reconnect to grant local access, or choose a different folder.');
+        }
+        catch (err) {
+            console.warn('Saved media folder unavailable', err);
+        } }
+        async chooseMediaFolder() { if (this.mediaBusy)
+            return; if (!PZODT.LocalMediaFolder.supported()) {
+            el('mediaInput').click();
             return;
-        } const oldSignature = this.mediaReadySignature, list = this.importer.scan(inp.files), select = el('datasetSelect'); if (this.importer.selectedBytes() > 16 * 1024 * 1024 * 1024) {
-            this.updateMediaUi('error', 'The selected media folder is too large to index safely in a browser session.');
-            this.setStatus('Media folder is too large to index safely.');
-            inp.value = '';
+        } let folder; try {
+            folder = await PZODT.LocalMediaFolder.choose();
+        }
+        catch (err) {
+            if (err.name === 'AbortError')
+                return;
+            el('mediaInput').click();
             return;
-        } select.replaceChildren(); for (const d of list) {
+        } if (this.mediaBusy)
+            return; await this.useLocalFolder(folder, true); }
+        async reconnectMediaFolder() { const folder = this.rememberedFolder; if (!folder || this.mediaBusy)
+            return; try {
+            if (await folder.requestPermission({ mode: 'read' }) !== 'granted') {
+                this.mediaFailure('Local folder access was not granted. Use Choose Media Folder to select a folder again.');
+                return;
+            }
+            await this.useLocalFolder(folder, false);
+        }
+        catch (err) {
+            this.mediaFailure('The saved media folder is no longer accessible. Choose the folder again.');
+        } }
+        async useLocalFolder(folder, remember) { if (this.mediaBusy)
+            return; this.mediaBusy = true; this.updateRememberedFolderUi(); this.updateMediaUi('indexing', 'Reading local media folder…'); try {
+            const files = await PZODT.LocalMediaFolder.files(folder);
+            if (await this.loadMediaSelection(files) && remember) {
+                try {
+                    await PZODT.LocalMediaFolder.remember(folder);
+                    this.rememberedFolder = folder;
+                }
+                catch (err) {
+                    console.warn('Unable to remember the folder', err);
+                    this.setStatus('Media loaded for this session, but the browser could not save the folder reference.');
+                }
+            }
+        }
+        catch (err) {
+            this.mediaFailure('Unable to read the media folder: ' + String(err.message || err));
+        }
+        finally {
+            this.mediaBusy = false;
+            this.updateRememberedFolderUi();
+        } }
+        async forgetMediaFolder() { if (this.mediaBusy)
+            return; try {
+            await PZODT.LocalMediaFolder.remember(null);
+            this.rememberedFolder = null;
+            this.updateRememberedFolderUi();
+            this.setStatus('Saved folder forgotten. Current session media remains available.');
+            if (!this.mediaReadySignature)
+                this.updateMediaUi('needed');
+        }
+        catch (err) {
+            this.setStatus('Unable to forget the saved folder. Clear this site’s browser data to remove it.');
+        } }
+        async mediaSelected(e) { const inp = e.target, files = Array.from(inp.files ?? []); inp.value = ''; if (!files.length || this.mediaBusy)
+            return; this.mediaBusy = true; this.updateRememberedFolderUi(); try {
+            if (await this.loadMediaSelection(files) && this.rememberedFolder) {
+                try {
+                    await PZODT.LocalMediaFolder.remember(null);
+                    this.rememberedFolder = null;
+                }
+                catch (err) {
+                    console.warn('Unable to forget old folder', err);
+                }
+            }
+        }
+        finally {
+            this.mediaBusy = false;
+            this.updateRememberedFolderUi();
+        } }
+        async loadMediaSelection(files) { if (files.length > PZODT.MAX_MEDIA_FILES) {
+            this.mediaFailure('The selected folder contains too many files. Select the media folder itself.');
+            return false;
+        } const relevant = files.filter(f => /\.(png|pack|tiles|lotheader|lotpack)$/i.test(f.name) || /^worldmap\.xml$/i.test(f.name)); if (!relevant.some(f => /\.(png|pack)$/i.test(f.name))) {
+            this.mediaFailure('No texture files found. Select the Project Zomboid media folder, not its maps subfolder.');
+            return false;
+        } if (relevant.reduce((sum, f) => sum + f.size, 0) > PZODT.MAX_MEDIA_BYTES) {
+            this.mediaFailure('The selected media folder exceeds the browser safety limit.');
+            return false;
+        } const oldSignature = this.mediaReadySignature, list = this.importer.scan(relevant), select = el('datasetSelect'); select.replaceChildren(); for (const d of list) {
             const o = document.createElement('option');
             o.value = d.id;
             o.textContent = `${d.label} · ${d.headers} headers / ${d.packs} lotpacks`;
@@ -2116,7 +2647,7 @@ var PZODT;
             this.tileDefs.clear();
             this.classificationCache.clear();
             this.mediaReadySignature = '';
-        } const found = `${this.importer.assetFiles().length} texture source file(s) · ${this.importer.tileDefFiles().length} .tiles definition file(s)`; this.updateMediaUi('indexing', `Media folder selected. Indexing ${found}…`); inp.value = ''; try {
+        } const found = `${this.importer.assetFiles().length} texture source file(s) · ${this.importer.tileDefFiles().length} .tiles definition file(s)`; this.updateMediaUi('indexing', `Media folder selected. Indexing ${found}…`); try {
             let lastProgress = 0;
             const progress = (s) => { const now = performance.now(), important = /ready|error|already indexed/i.test(s); if (!important && now - lastProgress < 60)
                 return; lastProgress = now; el('mediaNoticeText').textContent = s; el('loadStatus').textContent = s; this.setStatus(s); };
@@ -2128,24 +2659,55 @@ var PZODT;
             this.selectionChanged();
             const msg = `Media ready: ${this.assets.assets.size.toLocaleString()} sprites · ${this.tileDefs.props.size.toLocaleString()} tile definitions${list.length ? ` · ${list.length} map dataset(s)` : ' · no map dataset found'}.`;
             this.updateMediaUi('ready');
-            this.setStatus(msg);
+            this.setStatus(msg + (list.length ? '' : ' Choose the full media folder to enable Load World Location.'));
+            return true;
         }
         catch (err) {
             const msg = `Media error: ${String(err.message || err)}`;
             console.error(err);
-            this.updateMediaUi('error', msg);
-            this.setStatus(msg);
+            this.mediaReadySignature = '';
+            this.assets.clear();
+            this.tileDefs.clear();
+            this.classificationCache.clear();
+            this.mediaFailure(msg);
+            return false;
         } }
         updateLoadMode() { const m = el('loadMode').value; el('marginRow').classList.toggle('hidden', m !== 'building'); el('areaRow').classList.toggle('hidden', m !== 'area'); this.syncWorldMapPreview(); }
         updateWorldMapChoiceUi() { const ds = el('datasetSelect').value, file = ds ? this.importer.worldMapFile(ds) : null, ready = !!this.mediaReadySignature && !!ds, btn = el('chooseFromMapBtn'), hint = el('mapChoiceHint'); btn.disabled = !ready || !file; btn.textContent = 'Choose from Map…'; hint.textContent = !ready ? 'Choose and index the media folder first.' : file ? 'Uses the selected dataset’s local worldmap.xml; nothing is uploaded.' : 'No worldmap.xml was found for this map dataset.'; }
         syncWorldMapPreview() { this.worldMapPicker.setPreview(el('loadMode').value, +el('areaW').value, +el('areaH').value); }
         updateWorldMapSelection(x, y) { el('worldMapSelection').textContent = `Selected ${x}, ${y}`; }
-        async openWorldMapPicker() { const ds = el('datasetSelect').value, file = ds ? this.importer.worldMapFile(ds) : null, btn = el('chooseFromMapBtn'), hint = el('mapChoiceHint'); if (!file) { this.updateWorldMapChoiceUi(); return; } btn.disabled = true; btn.textContent = 'Loading Map…'; hint.textContent = 'Parsing local worldmap.xml…'; try { let pending = this.worldMapCache.get(ds); if (!pending) { pending = PZODT.WorldMapOverview.fromFile(file); this.worldMapCache.set(ds, pending); } const data = await pending, rawX = +el('worldX').value, rawY = +el('worldY').value, x = Number.isFinite(rawX) ? Math.round(rawX) : Math.round((data.bounds.x0 + data.bounds.x1) / 2), y = Number.isFinite(rawY) ? Math.round(rawY) : Math.round((data.bounds.y0 + data.bounds.y1) / 2), d = el('worldMapDialog'); el('worldMapStatus').textContent = `${data.features.length.toLocaleString()} local vector features · drag to pan · mouse wheel to zoom · click to choose a location.`; el('worldMapHover').textContent = 'Hover —'; this.updateWorldMapSelection(x, y); if (!d.open) d.showModal(); requestAnimationFrame(() => { this.worldMapPicker.setData(data, x, y); this.syncWorldMapPreview(); this.worldMapPicker.resize(); }); } catch (err) { this.worldMapCache.delete(ds); const msg = `Map preview error: ${String(err.message || err)}`; hint.textContent = msg; this.setStatus(msg); } finally { this.updateWorldMapChoiceUi(); } }
+        async openWorldMapPicker() { const ds = el('datasetSelect').value, file = ds ? this.importer.worldMapFile(ds) : null, btn = el('chooseFromMapBtn'), hint = el('mapChoiceHint'); if (!file) {
+            this.updateWorldMapChoiceUi();
+            return;
+        } btn.disabled = true; btn.textContent = 'Loading Map…'; hint.textContent = 'Parsing local worldmap.xml…'; try {
+            let pending = this.worldMapCache.get(ds);
+            if (!pending) {
+                pending = PZODT.WorldMapOverview.fromFile(file);
+                this.worldMapCache.set(ds, pending);
+            }
+            const data = await pending, rawX = +el('worldX').value, rawY = +el('worldY').value, x = Number.isFinite(rawX) ? Math.round(rawX) : Math.round((data.bounds.x0 + data.bounds.x1) / 2), y = Number.isFinite(rawY) ? Math.round(rawY) : Math.round((data.bounds.y0 + data.bounds.y1) / 2), d = el('worldMapDialog');
+            el('worldMapStatus').textContent = `${data.features.length.toLocaleString()} local vector features · drag to pan · mouse wheel to zoom · click to choose a location.`;
+            el('worldMapHover').textContent = 'Hover —';
+            this.updateWorldMapSelection(x, y);
+            if (!d.open)
+                d.showModal();
+            requestAnimationFrame(() => { this.worldMapPicker.setData(data, x, y); this.syncWorldMapPreview(); this.worldMapPicker.resize(); });
+        }
+        catch (err) {
+            this.worldMapCache.delete(ds);
+            const msg = `Map preview error: ${String(err.message || err)}`;
+            hint.textContent = msg;
+            this.setStatus(msg);
+        }
+        finally {
+            this.updateWorldMapChoiceUi();
+        } }
         useWorldMapLocation() { el('worldX').value = String(this.worldMapPicker.selectedX); el('worldY').value = String(this.worldMapPicker.selectedY); el('loadStatus').textContent = `Selected World ${this.worldMapPicker.selectedX}, ${this.worldMapPicker.selectedY} from the local map.`; el('worldMapDialog').close(); }
         async ensureMediaReady(progress) { if (this.mediaReadySignature === this.importer.mediaSignature && this.mediaReadySignature) {
             progress('Media library already indexed — reusing cached tiles, .pack textures and .tiles properties.');
             return;
-        } progress('Indexing local media assets…'); const defs = this.tileDefs.loadFiles(this.importer.tileDefFiles(), progress), expected = defs.then(() => (name) => this.tileDefs.tilesetCount(name)), assets = this.assets.loadMediaFiles(this.importer.assetFiles(), progress, expected), [a, props] = await Promise.all([assets, defs]); this.classificationCache.clear(); this.refreshHeightPresets(); this.renderer.invalidateAllGeometry(); this.mediaReadySignature = this.importer.mediaSignature; progress(`Media ready: ${this.assets.assets.size.toLocaleString()} sprites · ${props.toLocaleString()} property-bearing tile definitions${a.pngSkipped ? ` · ${a.pngSkipped.toLocaleString()} duplicate PNG sheet(s) skipped` : ''}${a.skipped ? ` · ${a.skipped} cached files skipped` : ''}.`); }
+        } progress('Indexing local media assets…'); const defs = this.tileDefs.loadFiles(this.importer.tileDefFiles(), progress), expected = defs.then(() => (name) => this.tileDefs.tilesetCount(name)), assets = this.assets.loadMediaFiles(this.importer.assetFiles(), progress, expected), [a, props] = await Promise.all([assets, defs]); this.classificationCache.clear(); this.refreshHeightPresets(); this.renderer.invalidateAllGeometry(); if (!this.assets.assets.size)
+            throw new Error('No usable sprites were found. Check that the media/texturepacks or media/textures files are present and readable.'); this.mediaReadySignature = this.importer.mediaSignature; progress(`Media ready: ${this.assets.assets.size.toLocaleString()} sprites · ${props.toLocaleString()} property-bearing tile definitions${a.pngSkipped ? ` · ${a.pngSkipped.toLocaleString()} duplicate PNG sheet(s) skipped` : ''}${a.skipped ? ` · ${a.skipped} cached files skipped` : ''}.`); }
         async loadLocation() { const ds = el('datasetSelect').value, x = +el('worldX').value, y = +el('worldY').value, mode = el('loadMode').value, margin = +el('marginInput').value, aw = +el('areaW').value, ah = +el('areaH').value, st = el('loadStatus'), btn = el('loadBtn'); if (!this.mediaReadySignature) {
             st.textContent = 'Choose and finish indexing the media folder first.';
             return;
@@ -2289,10 +2851,10 @@ var PZODT;
             this.furnitureCategory.appendChild(o);
         } if ([...this.furnitureCategory.options].some(o => o.value === old))
             this.furnitureCategory.value = old; }
-        renderFurniture() { const token = ++this.furnitureToken; this.furnitureList.replaceChildren(); const hits = this.catalog.search(this.furnitureSearch.value, this.furnitureCategory.value, 300).filter(h => !this.availableOnly.checked || h.available === h.total); if (!hits.length) {
+        renderFurniture() { const token = ++this.furnitureToken; this.furnitureObserver?.disconnect(); this.furnitureList.replaceChildren(); const hits = this.catalog.search(this.furnitureSearch.value, this.furnitureCategory.value, 300, this.availableOnly.checked); if (!hits.length) {
             const empty = document.createElement('div');
             empty.className = 'hint';
-            empty.textContent = 'No matching available furniture.';
+            empty.textContent = this.availableOnly.checked ? 'No matching available furniture. Try another search or disable the availability filter.' : 'No matching furniture.';
             this.furnitureList.appendChild(empty);
             return;
         } const f = document.createDocumentFragment(), previews = []; for (const h of hits) {

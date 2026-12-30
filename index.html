@@ -22,7 +22,7 @@
 <body class="mediaNeeded">
 <div data-nosnippet>
 <header class="topbar">
-  <div class="brand"><b>PZ Online Decoration Tool</b><button id="versionHistoryBtn" class="versionButton" type="button">1.2.0</button></div>
+  <div class="brand"><b>PZ Online Decoration Tool</b><button id="versionHistoryBtn" class="versionButton" type="button">1.4.0-dev</button></div>
   <button id="newMapBtn">New</button>
   <button id="chooseMediaBtn" class="primary">Choose Media Folder…</button>
   <button id="loadLocationBtn" disabled>Load World Location</button>
@@ -41,6 +41,7 @@
 
 <div id="mediaNotice" class="mediaNotice" role="status" data-nosnippet>
   <span id="mediaNoticeText">Start by selecting your Project Zomboid media folder: steamapps/common/ProjectZomboid/media. Select the media folder itself, not the ProjectZomboid folder. Your game files are read locally in the browser and are never uploaded.</span>
+  <button id="reconnectMediaBtn" class="hidden" type="button">Reconnect Media Folder…</button>
   <button id="mediaNoticeChooseBtn" type="button">Choose Media Folder…</button>
 </div>
 
@@ -110,6 +111,23 @@
   <div class="dialogBody versionHistory">
 
     <section>
+      <h4>1.4.0-dev</h4>
+      <small>In development</small>
+      <ul><li>Persistent asset search controls and corrected furniture availability results.</li><li>Local media reconnection on supported browsers and clearer media validation.</li></ul>
+    </section>
+    <section>
+      <h4>1.3.0</h4>
+      <small>14 October 2026</small>
+      <ul>
+        <li>Added an interactive world map picker for selecting locations visually, with zoom, pan, and area previews.</li>
+        <li>Added a Getting Started guide for Windows and macOS, with clearer media-folder selection instructions.</li>
+        <li>Improved the media setup workflow with direct folder selection and a highlighted Load World Location button.</li>
+        <li>Added an experimental Dynamic Room Filter that hides front-facing walls, doors, and windows while using Pencil mode.</li>
+        <li>Added a separate Grime view filter and improved object classification across all categories.</li>
+        <li>Reduced grid visibility.</li>
+      </ul>
+    </section>
+    <section>
       <h4>1.2.0</h4>
       <small>10 October 2026</small>
       <ul>
@@ -157,6 +175,8 @@
       </section>
       <section><h4>Getting Started</h4>
         <div class="hint">Windows and macOS steps for finding and selecting the correct game media folder.</div>
+        <div class="row"><button id="forgetMediaBtn" type="button" disabled>Forget saved media folder</button></div>
+        <p class="hint">Supported browsers remember the folder permission on this device. Game files are never uploaded. Forgetting removes the saved reference for future visits.</p>
         <div class="row"><button id="tutorialBtn" type="button">Getting Started</button></div>
       </section>
       <section><h4>Credits</h4><div class="row"><button id="creditsBtn" type="button">Credits</button></div></section>
@@ -312,6 +332,6 @@
 <input id="mediaInput" type="file" webkitdirectory multiple hidden>
 <input id="jsonInput" type="file" accept=".json,application/json" hidden>
 <script src="config/release-config.js"></script>
-<script src="dist/app.js?v=20261014-7"></script>
+<script src="dist/app.js?v=20261230-dev1"></script>
 </body>
 </html>
