@@ -66,7 +66,7 @@ namespace PZODT {
     constructor(
       public canvas:HTMLCanvasElement,
       public overlay:HTMLCanvasElement,
-      public assets:AssetManager,
+      public assets:AssetProvider,
       public map:()=>PZMapModel,
       public camera:Camera,
       public classify:(name:string)=>ViewCategory,
@@ -101,7 +101,7 @@ namespace PZODT {
     screenToTile(sx:number,sy:number,z:number){const q=this.ratio(),w=this.worldToTile((sx*q-this.camera.panX)/this.camera.zoom,(sy*q-this.camera.panY)/this.camera.zoom,z);return{x:Math.floor(w.x),y:Math.floor(w.y)};}
     center(){const m=this.map(),{tw,th}=this.metrics(),worldW=(m.width+m.height)*tw/2,worldH=(m.width+m.height)*th/2+m.maxLevel()*m.cellsPerLevelY*th+th,q=this.ratio();this.camera.panX=(this.canvas.width-worldW*this.camera.zoom)/2;this.camera.panY=Math.max(20*q,(this.canvas.height-worldH*this.camera.zoom)/2);this.request();}
 
-    private async texture(id:string):Promise<GLTex>{let p=this.textures.get(id);if(p)return p;const src=this.assets.sources.get(id);if(!src)throw new Error('Missing texture');const epoch=this.textureEpoch;p=this.assets.bitmap(id).then(async b=>{let upload:ImageBitmap=b,q=this.qTex();if(q<.999){try{upload=await createImageBitmap(b,{resizeWidth:Math.max(1,Math.round(b.width*q)),resizeHeight:Math.max(1,Math.round(b.height*q)),resizeQuality:'pixelated'});}catch{upload=b;}}const gl=this.gl,t=gl.createTexture()!;gl.bindTexture(gl.TEXTURE_2D,t);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,upload);if(upload!==b)upload.close();const r={tex:t,width:b.width,height:b.height};if(epoch===this.textureEpoch){this.resolved.set(id,r);this.request();}else this.gl.deleteTexture(t);return r;});this.textures.set(id,p);return p;}
+    private async texture(id:string):Promise<GLTex>{let p=this.textures.get(id);if(p)return p;if(!this.assets.hasSource(id))throw new Error('Missing texture');const epoch=this.textureEpoch;p=this.assets.bitmap(id).then(async b=>{let upload:ImageBitmap=b,q=this.qTex();if(q<.999){try{upload=await createImageBitmap(b,{resizeWidth:Math.max(1,Math.round(b.width*q)),resizeHeight:Math.max(1,Math.round(b.height*q)),resizeQuality:'pixelated'});}catch{upload=b;}}const gl=this.gl,t=gl.createTexture()!;gl.bindTexture(gl.TEXTURE_2D,t);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,upload);if(upload!==b)upload.close();const r={tex:t,width:b.width,height:b.height};if(epoch===this.textureEpoch){this.resolved.set(id,r);this.request();}else this.gl.deleteTexture(t);return r;});this.textures.set(id,p);return p;}
     private ensure(id:string){if(this.resolved.has(id))return;this.texture(id).catch(console.warn);}
 
     private chunkKey(z:number,cx:number,cy:number){return`${z}:${cx}:${cy}`;}

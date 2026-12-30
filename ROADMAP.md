@@ -1,38 +1,83 @@
-# PZ Online Decoration Tool roadmap
+# PZ Online Decoration Tool — approved release roadmap
 
-Development starts from the v1.3.0 release and keeps debug/audit tools on the dev branch. New versions must pass regression tests before release to main.
+**Approved scope:** 30 December 2026. Production is v1.3.0 on `main`; ongoing development is on `dev`. Each release is accepted and published separately. The project owner reports that The Indie Stone has granted permission to use game files for the centralized media workflow; verify the exact permitted files, distribution/hosting scope and any conditions before deploying assets. Keep debug/audit tooling dev-only. No new game asset binaries are added by the v1.4 catalog work.
 
-## v1.4 — Core editor and onboarding
-- [x] Keep asset search and filters visible while scrolling.
-- [x] Apply availability filters before the search result cap.
-- [x] Initial local media reconnection and validation: store only an authorized directory handle in IndexedDB, automatically reconnect if permission persists, otherwise ask for permission on a user action. Retain the standard folder input fallback; offer a forget action.
-- [ ] No-media first run: design an original schematic planner using generic, independently created graphics and a separate asset provider. It must not depend on local game files or claim to show authentic game graphics.
-- [ ] Define the asset provider interface and stable object IDs; improve search ranking, categories (walls, doors, windows, floors), and variant grouping. Existing game sprites remain read from the user's authorized local files.
-- [ ] Improve sprite placement, ordering and picker/alternative appearance behavior.
-- [ ] Improve Dynamic Room Filter and test import, multi-level edits, and large scenes.
-- [ ] Verify Chrome/Edge, Firefox and macOS onboarding and permissions; test empty, damaged, partial and valid media inputs with user-provided fixtures.
-- [ ] Any independently distributed authentic game textures/map data require permission and a separate provenance review before implementation. Do not bundle or proxy unauthorized game material.
+## v1.4 — Core Improvements (in development)
+**Goal:** strengthen the existing editor and establish the shared data model for future releases.
 
-## v1.5 — Editing productivity
-- [ ] Shared selection/region model; marquee, bulk delete, copy/paste and move; undo/redo and multi-tile atomicity.
-- [ ] Wall drawing and room creation, on the stable structural categories and selection model.
-- [ ] Favorites, recent items and automatic local saves with schema versioning.
-- [ ] Export PNG based on render pipeline, with transparent handling of missing assets.
+- [x] Sticky search and filters on both asset lists.
+- [x] Initial local media reconnection and validation: remember an authorized directory handle locally, reconnect when permission is granted, retain the standard folder picker and forget action.
+- [x] Indexed catalog search: ranked name, category, identity and metadata fields, synonyms, multi-token queries, pagination with total result count and lazy previews.
+- [x] First structural catalog: Building tab with walls, doors, windows, floors, stairs, roofs and ceilings; retain Furniture and Tiles. Classification uses existing definitions/metadata and conservative fallback rules. Keep view filters separate.
+- [x] First read-side AssetProvider interface shared by catalog and renderer; canonical tile IDs and stable furniture IDs within the built-in catalog. v1.5 adds the actual hosted provider, asset manifest and version namespaces.
+- [x] First Picker/appearance corrections: complete appearances can be selected and rotated, incomplete ones are disabled, direct tile choice is preserved in the Picker dialog, and multi-tile placement rejects missing parts rather than placing half an object.
+- [ ] Validate and refine categories, human-readable names and alternative appearance grouping on multiple real game versions; cover raw tiles that have no reliable catalog variants without guessing orientations.
+- [ ] Sprite drawing order and stack editing: preserve imported base order, handle newly placed floors/structural objects and height offsets correctly, and test overlapping/multi-floor objects.
+- [x] Enable Dynamic Room Filter during furniture placement as well as Pencil mode.
+- [ ] Improve Dynamic Room Filter behavior on imported and edited rooms; validate occlusion by edge/orientation.
+- [ ] Real-media regression: valid/invalid/partial media, reload and permission revocation, Chrome/Edge/Firefox/macOS, coordinate and world import, old project JSON, 64x64+ performance, debug/audit workflow.
+- [ ] Finalize user-facing v1.4 changelog and clean production release; owner acceptance before publishing.
 
-## v1.6 — Compatibility
-- [ ] Modded maps; modded tile and furniture support, stable namespaces, user-authorized local data.
-- [ ] Localization infrastructure and translations, with source language fallback.
+**Dependencies:** stable tile identity + classification + read contract → reliable rendering, object operations, hosted data, mod compatibility and game-rule calculations.
 
-## v1.7 — Game planning
-- [ ] Placed item list, material quantities, tools/skills and generator range; use versioned, verified gameplay rules and explicit assumptions.
-- [ ] Calculation and validation fixtures after structural editing and object identities are stable.
+## v1.5 — Instant Access (major relaunch)
+**Goal:** open the website and design with the authorized original game visuals and map without choosing a local media folder. High implementation and data-hosting complexity.
 
-## v1.8 — Access and sharing
-- [ ] Tablet and mobile editing (responsive panels, touch gestures, performance).
-- [ ] Shareable design links using versioned project data; no game asset binaries, personal file paths or directory handles in links.
+- [ ] Establish permission/provenance for the exact original files the owner supplies, permitted hosting/distribution conditions, and supported game versions. No unauthorized game data or third-party scraping.
+- [ ] Design versioned manifests, stable asset names, texture/source indexes, integrity checks and version-specific map dataset indexes.
+- [ ] Implement a hosted provider using the same catalog/renderer contract, loading permitted asset data on demand with bounded caching and errors/fallback.
+- [ ] Implement hosted original map data access and region/chunk request workflow, with location picker, world import and blank editor working without manual media selection.
+- [ ] Benchmark storage, transfer, cache-hit rate, cold/warm startup, request counts and Cloudflare costs; pick hosting architecture and budget with owner before deployment.
+- [ ] Keep the local-media workflow available for alternate versions and mods; isolate versions and local permissions.
+- [ ] Simplify onboarding and Getting Started, validate no-manual-media flow and release once texture and map access both work.
+- [ ] Relaunch: announce instant access on Reddit/Discord, reinforce search visibility and measure actual usage.
 
-## v2.0 — Community
-- [ ] Community design gallery after shareable projects, security, storage budget, moderation, ownership and deletion policies are defined.
+**Dependencies:** v1.4 asset provider, catalog identity, render pipeline; permission & approved source files; hosting and cost decision.
 
-## Release gates
-Stable local import, save/open JSON compatibility, 64x64 performance, layer/order correctness, debug regression tests, no unintended file uploads, browser accessibility; verify the production branch remains main. Publish a changelog and a short update/demo after each tested release. Track actual usage and search visibility independently of bot-heavy HTTP traffic.
+## v1.6 — Advanced Editor
+- [ ] Region selection model: Marquee Tool, bulk delete, copy/paste and group move. Preserve multi-tile object integrity, layer/level/height data and Undo/Redo.
+- [ ] Wall drawing tool on stable structural categories, including appropriate orientation and intersection handling.
+- [ ] Room creation tool (wall perimeter and floor fill) on the wall tool and selection model.
+- [ ] Favorites and Recent Items using stable IDs.
+- [ ] Local autosave and recovery, schema/version compatibility and safe retention limits.
+- [ ] PNG export using the render pipeline with clear handling of missing assets and selected region/level.
+
+**Dependencies:** v1.4 stack/order and object identification; selection model before copy/move, wall tool before rooms; v1.5 accessible assets.
+
+## v1.7 — Mod Support
+- [ ] Modded maps, tile and furniture support using authorized local data unless separate distribution rights apply.
+- [ ] Namespace/version mod assets and handle conflicts, missing dependencies, load order and required-mod metadata.
+- [ ] Save/import projects with mod references and clear missing-content feedback.
+
+**Dependencies:** v1.4/v1.5 provider and stable IDs; v1.6 object/selection and project schema.
+
+## v1.8 — Survival Planning
+- [ ] Placed item list with counts, treating complete multi-tile objects as one item where verified.
+- [ ] Construction materials calculator.
+- [ ] Required tools and skill levels.
+- [ ] Generator coverage overlay.
+- [ ] Game-rule data versioning, source validation, unit tests, missing/unknown rules and mod exceptions.
+
+**Dependencies:** stable structural/editing/object data and verified rules for the supported game versions.
+
+## v1.9 — Accessibility & Sharing
+- [ ] Mobile/tablet responsive panels, touch gestures, zoom/pan, selection and edits with performance testing.
+- [ ] Shareable design links, versioned project data, privacy controls, read-only open and editable copy; no local paths, permission handles or game asset binaries in share links.
+- [ ] Multi-language interface (prepare the localization architecture in earlier versions), source-English fallback and translation validation.
+
+**Dependencies:** versioned saves, provider/version metadata, selection model and hosting decisions.
+
+## v2.0 — Community Platform
+- [ ] Community design gallery, publishing, previews, discovery/categories/tags and editable copies.
+- [ ] Likes/favorites, account/storage and visibility policy, reporting, moderation and deletion/ownership controls.
+- [ ] Community design challenges and promotion.
+
+**Dependencies:** v1.9 shareable designs; v1.5 hosting; privacy, moderation, identity and storage budget.
+
+## Working and release protocol
+1. Inspect the current GitHub `dev` HEAD, source, `ROADMAP.md` and `CHANGELOG.md`; identify the next incomplete milestone.
+2. Make incremental, reviewable changes directly on `dev`, keeping the existing TypeScript/Cloudflare Pages architecture and file formats compatible. Preserve debug and audit tools on dev.
+3. Rebuild `dist/app.js` from TypeScript; maintain source and bundle together. Run automated tests and browser smoke tests when available. Clearly state synthetic fixture tests vs real-game tests.
+4. Update this roadmap/checklist and changelog accurately, then commit to `dev`. Never force-push or overwrite concurrent changes.
+5. Share dev results and test instructions for the owner. Do not merge into `main`, publish production or distribute new asset files without the relevant approval.
+6. After user acceptance, prepare release changelog, production cleanup (dev-only tools removed), publish and monitor. Follow the owner-approved milestone marketing plan.

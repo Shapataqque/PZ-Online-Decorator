@@ -5,7 +5,13 @@
 - Keep asset search and filters visible while scrolling.
 - Apply furniture availability before the result limit.
 - Improve media validation and retain an authorized local folder handle in supported browsers.
-- Document the staged roadmap for a media-independent planner.
+- Add an indexed, ranked asset catalog with name, category, ID, metadata and synonym matching.
+- Add a Building tab with separate structural categories; keep Furniture and Tiles.
+- Add paginated results, exact counts, lazy tile previews and keyboard-accessible selection.
+- Use canonical tile IDs and a shared read-side AssetProvider contract.
+- Prefer complete furniture appearances, disable missing variants, refresh placement ghosts on rotation, and prevent partial furniture placement.
+- Keep Dynamic Room Filter active during furniture placement.
+- Record the approved v1.4–v2.0 roadmap and continuation prompt. The hosted original-media workflow is planned for v1.5.
 
 ## 1.3.0 — 14 October 2026
 

@@ -4,13 +4,21 @@ var PZODT;
     const SEARCH_SYNONYMS = {
         oil: ['fuel', 'gas', 'petrol'], fuel: ['oil', 'gas', 'petrol'], gas: ['fuel', 'oil', 'petrol'], petrol: ['fuel', 'gas', 'oil'],
         couch: ['sofa'], sofa: ['couch'], fridge: ['refrigerator'], refrigerator: ['fridge'], tv: ['television'], television: ['tv'],
-        trash: ['garbage', 'bin'], garbage: ['trash', 'bin'], bin: ['trash', 'garbage']
+        trash: ['garbage', 'bin'], garbage: ['trash', 'bin'], bin: ['trash', 'garbage'],
+        cupboard: ['cabinet'], cabinet: ['cupboard'], sink: ['basin'], basin: ['sink'], stove: ['cooker'], cooker: ['stove'], desk: ['workstation'], workstation: ['desk'],
+        rug: ['carpet'], carpet: ['rug'], lamp: ['light'], light: ['lamp'], doors: ['door'], windows: ['window'], walls: ['wall'], floors: ['floor']
     };
-    function normalizeSearchText(value) { return String(value ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+    function normalizeSearchText(value) { return String(value ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
     PZODT.normalizeSearchText = normalizeSearchText;
+    function searchAliases(token) { return SEARCH_SYNONYMS[token] ?? []; }
+    PZODT.searchAliases = searchAliases;
     function searchMatches(text, query) { const hay = normalizeSearchText(text), tokens = normalizeSearchText(query).split(' ').filter(Boolean); return tokens.every(t => hay.includes(t) || (SEARCH_SYNONYMS[t] ?? []).some(s => hay.includes(s))); }
     PZODT.searchMatches = searchMatches;
     PZODT.VIEW_CATEGORIES = ['Floor', 'Wall', 'Doors & Windows', 'Furniture', 'Roof', 'Grime', 'Decor / Overlay', 'Roads & Ground', 'Vegetation', 'Fences & Railings', 'Exterior', 'Other'];
+    function tileCatalogId(tileset, index) { return 'tile:' + tileset.toLowerCase() + ':' + index; }
+    PZODT.tileCatalogId = tileCatalogId;
+    PZODT.BUILDING_CATALOG_CATEGORIES = ['Walls', 'Doors', 'Windows', 'Floors', 'Stairs', 'Roofs', 'Ceilings'];
+    PZODT.TILE_CATALOG_CATEGORIES = [...PZODT.BUILDING_CATALOG_CATEGORIES, 'Furniture', 'Decor / Overlay', 'Grime', 'Roads & Ground', 'Vegetation', 'Fences & Railings', 'Exterior', 'Other'];
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
@@ -451,6 +459,8 @@ var PZODT;
             if (a)
                 return a;
         } return null; }
+        hasSource(id) { return this.sources.has(id); }
+        catalogAssets() { return [...this.byKey.values()]; }
         tilesetNames() { const s = new Set(); for (const a of this.assets.values())
             s.add(a.tilesetName); return [...s].sort(); }
         search(q, limit = 600, extra) { const out = []; for (const a of this.assets.values()) {
@@ -458,8 +468,9 @@ var PZODT;
                 out.push(a);
         } return out.sort((a, b) => a.name.localeCompare(b.name)).slice(0, limit); }
         assetsForTileset(n) { return [...this.assets.values()].filter(a => a.tilesetName === n).sort((a, b) => a.tileIndex - b.tileIndex); }
-        async drawPreview(c, name, worldX = 0, worldY = 0) { const a = this.resolveAsset(name, worldX, worldY), ctx = c.getContext('2d'); ctx.clearRect(0, 0, c.width, c.height); if (!a)
-            return; const b = await this.bitmap(a.sourceId), fit = Math.min(c.width / a.frameW, c.height / a.frameH, 1), x = (c.width - a.frameW * fit) / 2 + a.offsetX * fit, y = (c.height - a.frameH * fit) / 2 + a.offsetY * fit; ctx.imageSmoothingEnabled = false; ctx.drawImage(b, a.sx, a.sy, a.sw, a.sh, x, y, a.sw * fit, a.sh * fit); }
+        async drawPreview(c, name, worldX = 0, worldY = 0, guard = () => true) { const a = this.resolveAsset(name, worldX, worldY), ctx = c.getContext('2d'); ctx.clearRect(0, 0, c.width, c.height); if (!a)
+            return; const b = await this.bitmap(a.sourceId); if (!guard())
+            return; const fit = Math.min(c.width / a.frameW, c.height / a.frameH, 1), x = (c.width - a.frameW * fit) / 2 + a.offsetX * fit, y = (c.height - a.frameH * fit) / 2 + a.offsetY * fit; ctx.imageSmoothingEnabled = false; ctx.drawImage(b, a.sx, a.sy, a.sw, a.sh, x, y, a.sw * fit, a.sh * fit); }
     }
     PZODT.AssetManager = AssetManager;
 })(PZODT || (PZODT = {}));
@@ -569,7 +580,7 @@ var PZODT;
             }
         } return stored; }
         tilesetCount(name) { return this.tilesetCounts.get(name.toLowerCase()) ?? 0; }
-        searchText(name) { const p = this.properties(name), parts = [name]; for (const [k, v] of Object.entries(p)) {
+        searchText(name) { const p = this.properties(name), parts = [name, this.displayName(name), ...this.buildingCategories(name)]; for (const [k, v] of Object.entries(p)) {
             parts.push(k);
             if (v)
                 parts.push(String(v));
@@ -677,6 +688,120 @@ var PZODT;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
+    function catalogDocument(name, category, identity, metadata = '') {
+        const n = PZODT.normalizeSearchText(name), c = PZODT.normalizeSearchText(category), i = PZODT.normalizeSearchText(identity);
+        const words = (s) => new Set(s.split(' ').filter(Boolean));
+        return { name: n, category: c, identity: i, metadata: PZODT.normalizeSearchText(metadata), nameWords: words(n), categoryWords: words(c), identityWords: words(i) };
+    }
+    PZODT.catalogDocument = catalogDocument;
+    function catalogQuery(query) {
+        const text = PZODT.normalizeSearchText(query);
+        return { text, tokens: [...new Set(text.split(' ').filter(Boolean))] };
+    }
+    PZODT.catalogQuery = catalogQuery;
+    function fieldToken(text, words, token, weights) {
+        if (words.has(token))
+            return weights[0];
+        if (token.length > 1 && text.includes(token)) {
+            if ([...words].some(w => w.startsWith(token)))
+                return weights[1];
+            if (token.length > 2)
+                return weights[2];
+        }
+        return 0;
+    }
+    function catalogScore(doc, q) {
+        if (!q.tokens.length)
+            return 0;
+        let score = 0;
+        const tokenScore = (t) => Math.max(fieldToken(doc.name, doc.nameWords, t, [140, 84, 24]), fieldToken(doc.category, doc.categoryWords, t, [64, 42, 12]), fieldToken(doc.identity, doc.identityWords, t, [78, 48, 16]), t.length > 1 && doc.metadata.includes(t) ? 5 : 0);
+        for (const t of q.tokens) {
+            const direct = tokenScore(t), alias = Math.max(0, ...PZODT.searchAliases(t).map(a => tokenScore(a) * .48));
+            const best = Math.max(direct, alias);
+            if (!best)
+                return -1;
+            score += best;
+        }
+        if (doc.name === q.text)
+            score += 2000;
+        else if (doc.name.startsWith(q.text + ' '))
+            score += 650;
+        else if (doc.name.includes(q.text))
+            score += 220;
+        if (doc.identity === q.text)
+            score += 1450;
+        else if (doc.identity.startsWith(q.text + ' '))
+            score += 1100;
+        else if ((' ' + doc.identity + ' ').includes(' ' + q.text + ' '))
+            score += 450;
+        if (doc.category === q.text)
+            score += 450;
+        return score;
+    }
+    PZODT.catalogScore = catalogScore;
+})(PZODT || (PZODT = {}));
+var PZODT;
+(function (PZODT) {
+    const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+    function tileCategory(name, tags, properties, view) {
+        if (view === 'Grime' || view === 'Decor / Overlay')
+            return view;
+        if (view === 'Furniture' && /rugs?|vegetation_indoor/i.test(name))
+            return 'Furniture';
+        const n = PZODT.normalizeSearchText(name), keys = new Set(Object.entries(properties).filter(([, v]) => !['false', '0', 'no', 'off'].includes(String(v).trim().toLowerCase())).map(([k]) => k.toLowerCase()));
+        const tag = (...values) => values.some(v => tags.includes(v)), has = (...values) => values.some(v => keys.has(v));
+        if (tag('Doors', 'Door Frames'))
+            return 'Doors';
+        if (tag('Windows', 'Curtains', 'Shutters'))
+            return 'Windows';
+        if (tag('Ceilings'))
+            return 'Ceilings';
+        if (tag('Stairs'))
+            return 'Stairs';
+        if (tag('Roof Caps', 'Roof Slopes', 'Roof Tops'))
+            return 'Roofs';
+        if (tag('Floors'))
+            return 'Floors';
+        if (view === 'Doors & Windows' || view === 'Wall' || view === 'Other') {
+            if (has('doorn', 'doorw', 'doorwalln', 'doorwallw', 'door') || /\bdoors?\b/.test(n))
+                return 'Doors';
+            if (has('windown', 'windoww', 'window') || /\b(windows?|curtains?|shutters?)\b/.test(n))
+                return 'Windows';
+        }
+        if (view !== 'Furniture' && view !== 'Fences & Railings' && /\bceilings?\b/.test(n))
+            return 'Ceilings';
+        if (view !== 'Furniture' && view !== 'Fences & Railings' && /\bstairs?\b/.test(n))
+            return 'Stairs';
+        if (view === 'Roof')
+            return 'Roofs';
+        if (view === 'Floor')
+            return 'Floors';
+        if (tag('Exterior Walls', 'Interior Walls', 'Trim - Exterior Walls', 'Trim - Interior Walls') || view === 'Wall')
+            return 'Walls';
+        if (view === 'Doors & Windows')
+            return 'Other';
+        return view;
+    }
+    PZODT.tileCategory = tileCategory;
+    function pageOf(hits, page, pageSize) {
+        const size = Math.max(1, Math.floor(pageSize)), pageCount = Math.max(1, Math.ceil(hits.length / size)), p = Math.max(0, Math.min(pageCount - 1, Math.floor(page) || 0));
+        return { items: hits.slice(p * size, (p + 1) * size), total: hits.length, page: p, pageCount };
+    }
+    function ranked(rows, query, filter) {
+        const q = PZODT.catalogQuery(query);
+        if (!q.tokens.length)
+            return rows.filter(r => filter(r.hit)).map(r => r.hit);
+        const hits = [];
+        for (let i = 0; i < rows.length; i++) {
+            const r = rows[i];
+            if (!filter(r.hit))
+                continue;
+            const score = PZODT.catalogScore(r.doc, q);
+            if (score >= 0)
+                hits.push({ hit: r.hit, score, order: i });
+        }
+        return hits.sort((a, b) => b.score - a.score || a.order - b.order).map(r => r.hit);
+    }
     class CatalogManager {
         constructor(assets, tileDefs) {
             this.assets = assets;
@@ -685,6 +810,12 @@ var PZODT;
             this.furnitureTiles = new Set();
             this.tileMatches = new Map();
             this.tileMatchesByKey = new Map();
+            this.furnitureRows = null;
+            this.tileRows = null;
+            this.indexedCatalog = null;
+            this.byDef = new Map();
+            this.lastFurniture = null;
+            this.lastTiles = null;
             for (let gi = 0; gi < this.catalog.groups.length; gi++) {
                 const g = this.catalog.groups[gi];
                 for (let fi = 0; fi < g.furniture.length; fi++) {
@@ -717,70 +848,63 @@ var PZODT;
                     counts.set(name, (counts.get(name) ?? 0) + 1);
             } const best = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0]; if (best)
             return best; const group = (g?.label ?? 'Furniture').replace(/^Location\s*-\s*/i, '').replace(/\s*-\s*/g, ' · '); return `${group} #${d.index}`; }
-        search(query, category = '', limit = 350, availableOnly = false) { category = category.toLowerCase(); const q = PZODT.normalizeSearchText(query), tokens = q.split(' ').filter(Boolean), ranked = []; let order = 0; for (let gi = 0; gi < this.catalog.groups.length; gi++) {
-            const g = this.catalog.groups[gi];
-            if (category && g.label.toLowerCase() !== category)
-                continue;
-            for (let fi = 0; fi < g.furniture.length; fi++) {
-                const d = g.furniture[fi], seen = new Set(), tileNames = [], metadata = [];
-                let total = 0, available = 0;
-                const friendly = this.displayName(d, g);
-                for (const e of d.entries)
-                    for (const c of e.cells)
-                        if (!seen.has(c[2])) {
-                            seen.add(c[2]);
-                            total++;
-                            tileNames.push(c[2]);
-                            if (this.assets.asset(c[2]))
-                                available++;
-                            if (q)
-                                metadata.push(this.tileDefs.searchText(c[2]));
-                        }
-                const text = `${g.label} ${d.layer} ${friendly} #${d.index} ${tileNames.join(' ')} ${metadata.join(' ')}`;
-                if (q && !PZODT.searchMatches(text, q))
-                    continue;
-                if (availableOnly && (total === 0 || available !== total))
-                    continue;
-                const hit = { group: g, def: d, groupIndex: gi, furnitureIndex: fi, available, total };
-                if (!q) {
-                    ranked.push({ hit, score: 0, order: order++ });
-                    if (ranked.length >= limit)
-                        return ranked.map(x => x.hit);
-                    continue;
+        invalidateSearch() { this.furnitureRows = null; this.tileRows = null; this.lastFurniture = null; this.lastTiles = null; this.byDef.clear(); }
+        appearanceAvailable(entry) { return entry.cells.length > 0 && entry.cells.every(c => !!this.assets.asset(c[2])); }
+        availableOrientations(def) { return def.entries.filter(e => this.appearanceAvailable(e)).map(e => e.orient); }
+        furnitureIndex() {
+            if (this.furnitureRows && this.indexedCatalog === this.catalog)
+                return this.furnitureRows;
+            this.indexedCatalog = this.catalog;
+            this.byDef.clear();
+            this.lastFurniture = null;
+            const rows = [];
+            for (let gi = 0; gi < this.catalog.groups.length; gi++) {
+                const group = this.catalog.groups[gi];
+                for (let fi = 0; fi < group.furniture.length; fi++) {
+                    const def = group.furniture[fi], names = [...new Set(def.entries.flatMap(e => e.cells.map(c => c[2])))], total = names.length;
+                    const available = names.filter(n => !!this.assets.asset(n)).length, name = this.displayName(def, group), readyAppearances = def.entries.filter(e => this.appearanceAvailable(e)).length;
+                    const id = 'object:' + encodeURIComponent(group.label.toLowerCase()) + ':' + def.index;
+                    const hit = { id, name, group, def, groupIndex: gi, furnitureIndex: fi, available, total, readyAppearances };
+                    this.byDef.set(def, hit);
+                    const meta = names.map(n => this.tileDefs.searchText(n)).join(' ');
+                    rows.push({ hit, doc: PZODT.catalogDocument(name, group.label + ' ' + def.layer, names.join(' ') + ' ' + id + ' #' + def.index, meta) });
                 }
-                const dn = PZODT.normalizeSearchText(friendly), gn = PZODT.normalizeSearchText(g.label), ln = PZODT.normalizeSearchText(d.layer), tn = PZODT.normalizeSearchText(tileNames.join(' ')), mn = PZODT.normalizeSearchText(metadata.join(' ')), words = new Set(dn.split(' '));
-                let score = 0;
-                if (dn === q)
-                    score += 2000;
-                else if (dn.startsWith(q))
-                    score += 900;
-                else if (dn.includes(q))
-                    score += 420;
-                if (gn === q)
-                    score += 700;
-                else if (gn.startsWith(q))
-                    score += 280;
-                else if (gn.includes(q))
-                    score += 140;
-                for (const t of tokens) {
-                    if (words.has(t))
-                        score += 260;
-                    else if (dn.includes(t))
-                        score += 150;
-                    if (gn.split(' ').includes(t))
-                        score += 100;
-                    else if (gn.includes(t))
-                        score += 55;
-                    if (ln.includes(t))
-                        score += 28;
-                    if (tn.includes(t))
-                        score += 18;
-                    if (mn.includes(t))
-                        score += 2;
-                }
-                ranked.push({ hit, score, order: order++ });
             }
-        } ranked.sort((a, b) => b.score - a.score || a.order - b.order); return ranked.slice(0, limit).map(x => x.hit); }
+            rows.sort((a, b) => collator.compare(a.hit.group.label, b.hit.group.label) || collator.compare(a.hit.name, b.hit.name) || a.hit.def.index - b.hit.def.index || a.hit.furnitureIndex - b.hit.furnitureIndex);
+            return this.furnitureRows = rows;
+        }
+        hitForDef(def) { this.furnitureIndex(); return this.byDef.get(def) ?? null; }
+        furnitureResults(query, category, availableOnly) {
+            const rows = this.furnitureIndex(), c = category.toLowerCase(), key = JSON.stringify([PZODT.normalizeSearchText(query), c, availableOnly]);
+            if (this.lastFurniture?.key === key)
+                return this.lastFurniture.hits;
+            const hits = ranked(rows, query, h => (!c || h.group.label.toLowerCase() === c) && (!availableOnly || h.readyAppearances > 0));
+            this.lastFurniture = { key, hits };
+            return hits;
+        }
+        search(query, category = '', limit = 350, availableOnly = false) { return this.furnitureResults(query, category, availableOnly).slice(0, limit); }
+        furniturePage(query, category, availableOnly, page, pageSize = 80) { return pageOf(this.furnitureResults(query, category, availableOnly), page, pageSize); }
+        tilesIndex() {
+            if (this.tileRows)
+                return this.tileRows;
+            const rows = [];
+            for (const asset of this.assets.catalogAssets()) {
+                const id = PZODT.tileCatalogId(asset.tilesetName, asset.tileIndex), name = this.tileDefs.displayName(asset.name), tags = this.tileDefs.buildingCategories(asset.name);
+                const view = this.tileDefs.classify(asset.name, this.furnitureTiles, this.viewCategoryOverride(asset.name)), category = tileCategory(asset.name, tags, this.tileDefs.properties(asset.name), view);
+                const hit = { id, asset, name, category, tags };
+                rows.push({ hit, doc: PZODT.catalogDocument(name, [category, ...tags, view].join(' '), asset.name + ' ' + asset.tilesetName + ' ' + id, this.tileDefs.searchText(asset.name)) });
+            }
+            rows.sort((a, b) => collator.compare(a.hit.name, b.hit.name) || collator.compare(a.hit.asset.name, b.hit.asset.name) || a.hit.id.localeCompare(b.hit.id));
+            return this.tileRows = rows;
+        }
+        tilePage(query, category, tileset, buildingOnly, page, pageSize = 120) {
+            const rows = this.tilesIndex(), key = JSON.stringify([PZODT.normalizeSearchText(query), category, tileset, buildingOnly]);
+            if (this.lastTiles?.key !== key) {
+                const hits = ranked(rows, query, h => (!category || h.category === category) && (!tileset || h.asset.tilesetName.toLowerCase() === tileset.toLowerCase()) && (!buildingOnly || PZODT.BUILDING_CATALOG_CATEGORIES.includes(h.category)));
+                this.lastTiles = { key, hits };
+            }
+            return pageOf(this.lastTiles.hits, page, pageSize);
+        }
         entry(d, o) { return d.entries.find(e => e.orient === o) ?? d.entries[0] ?? null; }
         orientations(d) { return d.entries.map(e => e.orient); }
         viewCategoryOverride(name) {
@@ -1439,7 +1563,7 @@ var PZODT;
         screenToTile(sx, sy, z) { const q = this.ratio(), w = this.worldToTile((sx * q - this.camera.panX) / this.camera.zoom, (sy * q - this.camera.panY) / this.camera.zoom, z); return { x: Math.floor(w.x), y: Math.floor(w.y) }; }
         center() { const m = this.map(), { tw, th } = this.metrics(), worldW = (m.width + m.height) * tw / 2, worldH = (m.width + m.height) * th / 2 + m.maxLevel() * m.cellsPerLevelY * th + th, q = this.ratio(); this.camera.panX = (this.canvas.width - worldW * this.camera.zoom) / 2; this.camera.panY = Math.max(20 * q, (this.canvas.height - worldH * this.camera.zoom) / 2); this.request(); }
         async texture(id) { let p = this.textures.get(id); if (p)
-            return p; const src = this.assets.sources.get(id); if (!src)
+            return p; if (!this.assets.hasSource(id))
             throw new Error('Missing texture'); const epoch = this.textureEpoch; p = this.assets.bitmap(id).then(async (b) => { let upload = b, q = this.qTex(); if (q < .999) {
             try {
                 upload = await createImageBitmap(b, { resizeWidth: Math.max(1, Math.round(b.width * q)), resizeHeight: Math.max(1, Math.round(b.height * q)), resizeQuality: 'pixelated' });
@@ -1763,11 +1887,39 @@ var PZODT;
             this.onStatus('Rectangle supports 1×1 objects only.'); this.refreshPlacementGhost(); this.onSelection(); }
         setPlacementHeight(height) { this.placementHeight = Math.max(0, Math.min(128, Math.round(Number(height) || 0))); this.refreshPlacementGhost(); this.onSelection(); }
         selectAsset(n) { this.selectedAsset = n; this.selectedFurniture = null; this.selectedContext = null; this.tool = 'pencil'; this.placementHeight = 0; this.refreshPlacementGhost(); this.onSelection(); }
-        selectFurniture(d) { this.selectedFurniture = d; this.selectedAsset = null; this.selectedContext = null; this.tool = 'furniture'; this.placementHeight = 0; this.furnitureOrient = d.entries.find(e => e.orient === 'N')?.orient ?? d.entries[0]?.orient ?? 'N'; this.refreshPlacementGhost(); this.onSelection(); }
+        selectFurniture(d) {
+            this.selectedFurniture = d;
+            this.selectedAsset = null;
+            this.selectedContext = null;
+            this.tool = 'furniture';
+            this.placementHeight = 0;
+            const available = this.catalog.availableOrientations(d);
+            this.furnitureOrient = available.includes('N') ? 'N' : available[0] ?? d.entries[0]?.orient ?? 'N';
+            this.refreshPlacementGhost();
+            this.onSelection();
+        }
+        selectFurnitureAppearance(orient) {
+            const d = this.selectedFurniture;
+            if (!d || !this.catalog.availableOrientations(d).includes(orient))
+                return;
+            this.furnitureOrient = orient;
+            this.refreshPlacementGhost();
+            this.onSelection();
+        }
         clearSelection() { if (!this.selectedAsset && !this.selectedFurniture)
             return; this.selectedAsset = null; this.selectedFurniture = null; this.selectedContext = null; this.placementHeight = 0; this.renderer.clearPlacementGhost(); this.onStatus('Selection cleared.'); this.onSelection(); }
-        rotateFurniture(delta = 1) { const d = this.selectedFurniture; if (!d)
-            return; const a = d.entries.map(e => e.orient), i = Math.max(0, a.indexOf(this.furnitureOrient)); this.furnitureOrient = a[(i + delta + a.length) % a.length]; this.refreshPlacementGhost(); this.onSelection(); }
+        rotateFurniture(delta = 1) {
+            const d = this.selectedFurniture;
+            if (!d)
+                return;
+            const a = this.catalog.availableOrientations(d);
+            if (!a.length) {
+                this.onStatus('No complete appearance is available.');
+                return;
+            }
+            const i = a.indexOf(this.furnitureOrient), next = i < 0 ? (delta < 0 ? a.length - 1 : 0) : (i + delta + a.length) % a.length;
+            this.selectFurnitureAppearance(a[next]);
+        }
         refreshPlacementGhost() { const p = this.renderer.hover; if (p)
             this.updatePlacementGhost(p);
         else
@@ -1901,6 +2053,9 @@ var PZODT;
                     return;
                 }
                 const cells = e.cells.map(([dx, dy, name]) => { const x = p.x + dx, y = p.y + dy; return { x, y, z: m.currentLevel, name, valid: x >= 0 && y >= 0 && x < m.width && y < m.height && this.assetAvailable(name, x, y), height: this.placementHeight }; });
+                if (cells.some(c => !c.valid))
+                    for (const c of cells)
+                        c.valid = false;
                 this.renderer.setPlacementGhost(cells);
                 return;
             }
@@ -1982,7 +2137,7 @@ var PZODT;
             return; this.renderer.request(); this.onChanged(); }
         candidatesAt(p, includeFiltered = false) { const m = this.map(), items = []; for (let i = m.layers.length - 1; i >= 0; i--) {
             const l = m.layers[i];
-            if (l.level !== m.currentLevel)
+            if (l.level !== m.currentLevel || (!includeFiltered && (!l.visible || l.opacity <= .001)))
                 continue;
             const n = l.get(p.x, p.y, m.width);
             if (n && (includeFiltered || this.visible(n)))
@@ -1999,8 +2154,11 @@ var PZODT;
         } if (items.length === 1) {
             const matches = this.catalog.matchesTile(items[0].name, false);
             if (matches.length === 1) {
-                this.applyPickFurniture(matches[0], items[0]);
-                return;
+                const match = matches[0], entry = this.catalog.entry(match.def, match.orient);
+                if (entry && this.catalog.appearanceAvailable(entry)) {
+                    this.applyPickFurniture(match, items[0]);
+                    return;
+                }
             }
             if (!matches.length) {
                 this.applyPickCandidate(items[0]);
@@ -2080,14 +2238,14 @@ var PZODT;
                 this.onStatus('Furniture does not fit inside the current map area.');
                 return;
             }
-            if (!cells.length) {
-                this.onStatus('Furniture assets are not available.');
+            if (missing || !cells.length) {
+                this.onStatus('This appearance is missing required tiles. Choose a complete appearance.');
                 return;
             }
             const target = m.findStackLayer('Furniture', m.currentLevel, cells, true, true);
             for (const c of cells)
                 this.layerChange(target, c.x, c.y, c.name, this.placementHeight);
-            this.onStatus(`${cells.length} furniture tile(s) placed${missing ? ` · ${missing} missing` : ''}.`);
+            this.onStatus(`${cells.length} furniture tile(s) placed.`);
             this.renderer.request();
             this.onChanged();
         }
@@ -2227,6 +2385,13 @@ var PZODT;
             this.furnitureToken = 0;
             this.furnitureObserver = null;
             this.heightPresets = [{ label: 'Floor', height: 0, count: 0 }];
+            this.assetTab = 'furniture';
+            this.tilePageNumber = 0;
+            this.furniturePageNumber = 0;
+            this.tileObserver = null;
+            this.selectionToken = 0;
+            this.tileSearchTimer = 0;
+            this.furnitureSearchTimer = 0;
             this.mediaBusy = false;
             this.rememberedFolder = null;
             this.pendingEraseCandidates = [];
@@ -2241,6 +2406,7 @@ var PZODT;
             this.tileSearch = el('tileSearch');
             this.furnitureSearch = el('furnitureSearch');
             this.tilesetSelect = el('tilesetSelect');
+            this.tileCategory = el('tileCategory');
             this.furnitureCategory = el('furnitureCategory');
             this.availableOnly = el('availableOnly');
             this.assetSummary = el('assetSummary');
@@ -2306,7 +2472,7 @@ var PZODT;
         } this.updateWorldMapChoiceUi(); }
         bind() {
             document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => this.editor.setTool(b.dataset.tool));
-            document.querySelectorAll('.tab').forEach(b => b.onclick = () => this.setTab(b.dataset.tab === 'furniture' ? 'furniture' : 'tiles'));
+            document.querySelectorAll('.tab').forEach(b => b.onclick = () => this.setTab(b.dataset.tab === 'building' ? 'building' : b.dataset.tab === 'tiles' ? 'tiles' : 'furniture'));
             el('rotateBtn').onclick = () => this.editor.rotateFurniture(1);
             el('undoBtn').onclick = () => this.editor.undo();
             el('redoBtn').onclick = () => this.editor.redo();
@@ -2337,11 +2503,14 @@ var PZODT;
             el('openLeftPanelBtn').onclick = () => this.collapse('left', false);
             el('collapseRightBtn').onclick = () => this.collapse('right', true);
             el('openRightPanelBtn').onclick = () => this.collapse('right', false);
-            this.tileSearch.oninput = () => this.renderTiles();
-            this.tilesetSelect.onchange = () => this.renderTiles();
-            this.furnitureSearch.oninput = () => this.renderFurniture();
-            this.furnitureCategory.onchange = () => this.renderFurniture();
-            this.availableOnly.onchange = () => this.renderFurniture();
+            this.tileSearch.oninput = () => { this.tilePageNumber = 0; this.tileList.inert = true; this.tileList.setAttribute('aria-busy', 'true'); el('tilePrev').disabled = el('tileNext').disabled = true; clearTimeout(this.tileSearchTimer); this.tileSearchTimer = window.setTimeout(() => this.renderTiles(), 100); };
+            this.furnitureSearch.oninput = () => { this.furniturePageNumber = 0; this.furnitureList.inert = true; this.furnitureList.setAttribute('aria-busy', 'true'); el('furniturePrev').disabled = el('furnitureNext').disabled = true; clearTimeout(this.furnitureSearchTimer); this.furnitureSearchTimer = window.setTimeout(() => this.renderFurniture(), 100); };
+            this.tilesetSelect.onchange = this.tileCategory.onchange = () => { this.tilePageNumber = 0; this.renderTiles(); };
+            this.furnitureCategory.onchange = this.availableOnly.onchange = () => { this.furniturePageNumber = 0; this.renderFurniture(); };
+            el('tilePrev').onclick = () => { this.tilePageNumber--; this.renderTiles(); };
+            el('tileNext').onclick = () => { this.tilePageNumber++; this.renderTiles(); };
+            el('furniturePrev').onclick = () => { this.furniturePageNumber--; this.renderFurniture(); };
+            el('furnitureNext').onclick = () => { this.furniturePageNumber++; this.renderFurniture(); };
             this.zLevel.onchange = () => this.setZLevel(+this.zLevel.value);
             el('zDownBtn').onclick = () => this.stepZ(-1);
             el('zUpBtn').onclick = () => this.stepZ(1);
@@ -2395,17 +2564,19 @@ var PZODT;
                 pc.width = 68;
                 pc.height = 64;
                 const pt = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small');
-                title.textContent = `${match.group.label} · #${match.def.index}`;
+                title.textContent = this.catalog.displayName(match.def, match.group);
                 meta.textContent = `Furniture object · appearance ${Math.max(0, match.def.entries.findIndex(e => e.orient === match.orient)) + 1} · ${this.catalog.entry(match.def, match.orient)?.cells.length ?? 0} tile(s)`;
                 pt.append(title, meta);
                 parent.append(pc, pt);
+                const entry = this.catalog.entry(match.def, match.orient);
+                parent.disabled = !entry || !this.catalog.appearanceAvailable(entry);
+                if (parent.disabled)
+                    meta.textContent += ' · missing tiles';
                 parent.onclick = () => { this.selectedFurnitureHit = this.furnitureHitFromMatch(match); this.editor.applyPickFurniture(match, item); el('pickerDialog').close(); };
                 group.appendChild(parent);
                 this.drawFurniture(pc, match.def, match.orient).catch(() => { });
                 box.appendChild(group);
             }
-            if (matches.length)
-                continue;
             const b = document.createElement('button');
             b.type = 'button';
             b.className = 'pickerChoice';
@@ -2508,24 +2679,50 @@ var PZODT;
             } if (fx >= 0)
             addRun(fx, p.y, 0, 1); if (fy >= 0)
             addRun(p.x, fy, 1, 0); return out; }
-        updateDynamicWallsAt(p) { const active = this.dynamicWallToggle.checked && this.editor.tool === 'pencil', cells = active ? this.frontRoomOccluderCells(p) : new Set(), key = [...cells].sort().join('|'); if (key === this.dynamicWallRoomKey)
+        updateDynamicWallsAt(p) { const active = this.dynamicWallToggle.checked && (this.editor.tool === 'pencil' || this.editor.tool === 'furniture'), cells = active ? this.frontRoomOccluderCells(p) : new Set(), key = [...cells].sort().join('|'); if (key === this.dynamicWallRoomKey)
             return; this.dynamicWallRoomKey = key; this.renderer.setDynamicWallCells(cells); }
         showEraseChoices(items, p) { this.pendingEraseCandidates = items; const box = el('eraseChoices'); box.replaceChildren(); el('eraseInfo').textContent = `Choose one or more objects to erase at ${p.x}, ${p.y}, Z ${this.map.currentLevel}.`; const confirm = el('eraseSelectedBtn'); confirm.disabled = true; items.forEach((item, i) => { const row = document.createElement('label'); row.className = 'eraseChoice'; const check = document.createElement('input'); check.type = 'checkbox'; check.value = String(i); check.onchange = () => { confirm.disabled = !box.querySelector('input[type=checkbox]:checked'); }; const cv = document.createElement('canvas'); cv.width = 68; cv.height = 64; const text = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small'); const match = this.catalog.matchesTile(item.name, false)[0]; title.textContent = match ? this.catalog.displayName(match.def, match.group) : item.name; meta.textContent = match ? `${item.name} · ${item.sourceLabel} · ${item.category}` : `${item.sourceLabel} · ${item.category}`; text.append(title, meta); row.append(check, cv, text); box.appendChild(row); this.drawCandidatePreview(cv, item).catch(() => { }); }); const d = el('eraseDialog'); if (!d.open)
             d.showModal(); }
         confirmEraseSelection() { const box = el('eraseChoices'), selected = [...box.querySelectorAll('input[type=checkbox]:checked')].map(x => this.pendingEraseCandidates[+x.value]).filter((x) => !!x); if (!selected.length)
             return; this.editor.eraseCandidates(selected); this.pendingEraseCandidates = []; el('eraseDialog').close(); }
-        furnitureHitFromMatch(match) { const seen = new Set(); let total = 0, available = 0; for (const e of match.def.entries)
-            for (const cell of e.cells) {
-                const name = cell[2];
-                if (seen.has(name))
-                    continue;
-                seen.add(name);
-                total++;
-                if (this.assets.asset(name))
-                    available++;
-            } return { group: match.group, def: match.def, groupIndex: match.groupIndex, furnitureIndex: match.furnitureIndex, available, total }; }
+        furnitureHitFromMatch(match) { return this.catalog.hitForDef(match.def); }
         collapse(side, yes) { const l = document.querySelector('.layout'); l.classList.toggle(`${side}-collapsed`, yes); el(side === 'left' ? 'openLeftPanelBtn' : 'openRightPanelBtn').classList.toggle('hidden', !yes); setTimeout(() => { this.renderer.resize(); this.renderer.request(); }, 0); }
-        setTab(t) { document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === t)); el('tilesTab').classList.toggle('active', t === 'tiles'); el('furnitureTab').classList.toggle('active', t === 'furniture'); t === 'tiles' ? this.renderTiles() : this.renderFurniture(); }
+        setTab(t) {
+            if (t !== this.assetTab) {
+                if (t !== 'furniture') {
+                    this.tilePageNumber = 0;
+                    this.tileCategory.value = '';
+                    this.tilesetSelect.value = '';
+                }
+                this.assetTab = t;
+            }
+            document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
+            el('tilesTab').classList.toggle('active', t !== 'furniture');
+            el('furnitureTab').classList.toggle('active', t === 'furniture');
+            if (t === 'furniture') {
+                this.tileObserver?.disconnect();
+                this.renderFurniture();
+            }
+            else {
+                this.furnitureObserver?.disconnect();
+                this.renderTileCategoryOptions();
+                this.renderTiles();
+            }
+        }
+        renderTileCategoryOptions() {
+            const old = this.tileCategory.value, building = this.assetTab === 'building', categories = building ? PZODT.BUILDING_CATALOG_CATEGORIES : PZODT.TILE_CATALOG_CATEGORIES;
+            this.tileCategory.replaceChildren(new Option(building ? 'All building categories' : 'All categories', ''));
+            for (const category of categories)
+                this.tileCategory.appendChild(new Option(category, category));
+            if ([...this.tileCategory.options].some(o => o.value === old))
+                this.tileCategory.value = old;
+        }
+        updateCatalogPager(kind, page, pageSize) {
+            const first = page.total ? page.page * pageSize + 1 : 0, last = Math.min(page.total, (page.page + 1) * pageSize);
+            el(kind + 'ResultCount').textContent = page.total ? `${first.toLocaleString()}–${last.toLocaleString()} of ${page.total.toLocaleString()}` : '0 results';
+            el(kind + 'Prev').disabled = page.page === 0;
+            el(kind + 'Next').disabled = page.page + 1 >= page.pageCount;
+        }
         newMap() { if ((this.map.layers.some(l => l.cells.size) || [...this.map.baseStacks.values()].some(m => m.size)) && !confirm('Start a new map? Unsaved edits will be lost.'))
             return; this.map = new PZODT.PZMapModel(64, 64); this.history = new PZODT.History(); this.editor.history = this.history; this.renderer.mapReplaced(); this.refreshAll(); this.renderer.center(); }
         updateRememberedFolderUi() { el('reconnectMediaBtn').classList.toggle('hidden', !this.rememberedFolder || !!this.mediaReadySignature || this.mediaBusy); el('forgetMediaBtn').disabled = !this.rememberedFolder || this.mediaBusy; }
@@ -2643,9 +2840,10 @@ var PZODT;
             select.appendChild(o);
         } if (oldSignature !== this.importer.mediaSignature)
             this.worldMapCache.clear(); if (oldSignature && oldSignature !== this.importer.mediaSignature) {
-            this.assets.clear();
             this.tileDefs.clear();
             this.classificationCache.clear();
+            this.catalog.invalidateSearch();
+            this.assets.clear();
             this.mediaReadySignature = '';
         } const found = `${this.importer.assetFiles().length} texture source file(s) · ${this.importer.tileDefFiles().length} .tiles definition file(s)`; this.updateMediaUi('indexing', `Media folder selected. Indexing ${found}…`); try {
             let lastProgress = 0;
@@ -2666,9 +2864,10 @@ var PZODT;
             const msg = `Media error: ${String(err.message || err)}`;
             console.error(err);
             this.mediaReadySignature = '';
-            this.assets.clear();
             this.tileDefs.clear();
             this.classificationCache.clear();
+            this.catalog.invalidateSearch();
+            this.assets.clear();
             this.mediaFailure(msg);
             return false;
         } }
@@ -2706,7 +2905,7 @@ var PZODT;
         async ensureMediaReady(progress) { if (this.mediaReadySignature === this.importer.mediaSignature && this.mediaReadySignature) {
             progress('Media library already indexed — reusing cached tiles, .pack textures and .tiles properties.');
             return;
-        } progress('Indexing local media assets…'); const defs = this.tileDefs.loadFiles(this.importer.tileDefFiles(), progress), expected = defs.then(() => (name) => this.tileDefs.tilesetCount(name)), assets = this.assets.loadMediaFiles(this.importer.assetFiles(), progress, expected), [a, props] = await Promise.all([assets, defs]); this.classificationCache.clear(); this.refreshHeightPresets(); this.renderer.invalidateAllGeometry(); if (!this.assets.assets.size)
+        } progress('Indexing local media assets…'); const defs = this.tileDefs.loadFiles(this.importer.tileDefFiles(), progress), expected = defs.then(() => (name) => this.tileDefs.tilesetCount(name)), assets = this.assets.loadMediaFiles(this.importer.assetFiles(), progress, expected), [a, props] = await Promise.all([assets, defs]); this.classificationCache.clear(); this.catalog.invalidateSearch(); this.refreshHeightPresets(); this.renderer.invalidateAllGeometry(); if (!this.assets.assets.size)
             throw new Error('No usable sprites were found. Check that the media/texturepacks or media/textures files are present and readable.'); this.mediaReadySignature = this.importer.mediaSignature; progress(`Media ready: ${this.assets.assets.size.toLocaleString()} sprites · ${props.toLocaleString()} property-bearing tile definitions${a.pngSkipped ? ` · ${a.pngSkipped.toLocaleString()} duplicate PNG sheet(s) skipped` : ''}${a.skipped ? ` · ${a.skipped} cached files skipped` : ''}.`); }
         async loadLocation() { const ds = el('datasetSelect').value, x = +el('worldX').value, y = +el('worldY').value, mode = el('loadMode').value, margin = +el('marginInput').value, aw = +el('areaW').value, ah = +el('areaH').value, st = el('loadStatus'), btn = el('loadBtn'); if (!this.mediaReadySignature) {
             st.textContent = 'Choose and finish indexing the media folder first.';
@@ -2806,7 +3005,7 @@ var PZODT;
         } }
         refreshAll() { this.renderLevels(); this.renderTilesets(); this.renderTiles(); this.renderFurnitureCategories(); this.renderFurniture(); this.selectionChanged(); this.renderFilterState(); this.renderer.request(); }
         mapChanged() { this.renderLevels(); this.updateDynamicWallsAt(this.renderer.hover); this.renderer.request(); }
-        assetsChanged() { this.classificationCache.clear(); this.renderer.assetsChanged(); this.renderTilesets(); this.renderTiles(); this.renderFurniture(); this.selectionChanged(); this.renderer.request(); }
+        assetsChanged() { this.classificationCache.clear(); this.catalog.invalidateSearch(); this.tilePageNumber = 0; this.furniturePageNumber = 0; this.renderer.assetsChanged(); this.renderTilesets(); this.renderTiles(); this.renderFurniture(); this.selectionChanged(); this.renderer.request(); }
         renderFilterState() { const box = el('viewFilters'); [...box.querySelectorAll('.viewFilter')].forEach(b => b.classList.toggle('off', this.filters.get(b.textContent) === false)); }
         setZLevel(z) { this.map.currentLevel = z; this.renderLevels(); this.editor.refreshPlacementGhost(); this.renderer.request(); }
         stepZ(delta) { const levels = this.map.levels().sort((a, b) => a - b), i = levels.indexOf(this.map.currentLevel), j = Math.max(0, Math.min(levels.length - 1, (i < 0 ? 0 : i) + delta)); if (levels[j] !== undefined)
@@ -2826,24 +3025,70 @@ var PZODT;
             this.tilesetSelect.appendChild(o);
         } if ([...this.tilesetSelect.options].some(o => o.value === old))
             this.tilesetSelect.value = old; this.assetSummary.textContent = this.assets.assets.size ? `${this.assets.assets.size.toLocaleString()} sprites · ${this.tileDefs.props.size.toLocaleString()} tile definitions` : 'Choose the Project Zomboid media folder to index the media library.'; }
-        renderTiles() { const token = ++this.tileToken; this.tileList.replaceChildren(); const q = this.tileSearch.value; let a = this.tilesetSelect.value ? this.assets.assetsForTileset(this.tilesetSelect.value) : this.assets.search(q, 500, x => this.tileDefs.searchText(x.name)); if (this.tilesetSelect.value && q.trim())
-            a = a.filter(x => PZODT.searchMatches(`${x.name} ${this.tileDefs.searchText(x.name)}`, q)); const f = document.createDocumentFragment(); for (const x of a.slice(0, 500)) {
-            const d = document.createElement('div');
-            d.className = 'tilecard' + (this.editor.selectedAsset === x.name ? ' selected' : '');
-            const c = document.createElement('canvas');
-            c.width = 90;
-            c.height = 82;
-            const n = document.createElement('div');
-            n.className = 'name';
-            const friendly = this.tileDefs.displayName(x.name);
-            n.textContent = friendly !== x.name ? `${friendly} · ${x.name}` : x.name;
-            n.title = this.tileDefs.searchText(x.name);
-            d.append(c, n);
-            d.onclick = () => { this.editor.selectAsset(x.name); this.renderTiles(); };
-            f.appendChild(d);
-            this.assets.drawPreview(c, x.name).catch(() => { });
-        } if (token === this.tileToken)
-            this.tileList.appendChild(f); }
+        renderTiles() {
+            if (this.assetTab === 'furniture')
+                return;
+            clearTimeout(this.tileSearchTimer);
+            this.tileList.inert = false;
+            this.tileList.setAttribute('aria-busy', 'false');
+            this.tileList.dataset.query = this.tileSearch.value;
+            const token = ++this.tileToken;
+            this.tileObserver?.disconnect();
+            this.tileList.replaceChildren();
+            this.tileList.scrollTop = 0;
+            const page = this.catalog.tilePage(this.tileSearch.value, this.tileCategory.value, this.tilesetSelect.value, this.assetTab === 'building', this.tilePageNumber, 120);
+            this.tilePageNumber = page.page;
+            this.updateCatalogPager('tile', page, 120);
+            if (!page.items.length) {
+                const empty = document.createElement('div');
+                empty.className = 'hint';
+                empty.textContent = this.assets.assets.size ? 'No matching tiles. Try another category, tileset or search.' : 'Choose your media folder to browse the tile catalog.';
+                this.tileList.appendChild(empty);
+                return;
+            }
+            const f = document.createDocumentFragment(), previews = new Map();
+            for (const h of page.items) {
+                const x = h.asset, d = document.createElement('button');
+                d.type = 'button';
+                d.className = 'tilecard';
+                d.dataset.tileId = h.id;
+                const c = document.createElement('canvas');
+                c.width = 90;
+                c.height = 82;
+                c.setAttribute('aria-hidden', 'true');
+                const n = document.createElement('span');
+                n.className = 'name';
+                n.textContent = h.name;
+                const meta = document.createElement('span');
+                meta.className = 'tilemeta';
+                meta.textContent = h.category;
+                d.title = `${h.name} · ${x.name} · ${h.tags.join(', ') || h.category}`;
+                d.append(c, n, meta);
+                d.onclick = () => { this.editor.selectAsset(x.name); this.syncCatalogSelection(); };
+                f.appendChild(d);
+                previews.set(c, x.name);
+            }
+            this.tileList.appendChild(f);
+            this.syncCatalogSelection();
+            const draw = (c, name) => { void this.assets.drawPreview(c, name, 0, 0, () => token === this.tileToken && c.isConnected).catch(() => { }); };
+            if (typeof IntersectionObserver === 'undefined') {
+                for (const [c, name] of previews)
+                    draw(c, name);
+                return;
+            }
+            this.tileObserver = new IntersectionObserver(entries => {
+                for (const e of entries)
+                    if (e.isIntersecting) {
+                        const c = e.target, name = previews.get(c);
+                        if (name) {
+                            this.tileObserver?.unobserve(c);
+                            draw(c, name);
+                        }
+                    }
+            }, { root: this.tileList, rootMargin: '120px' });
+            for (const c of previews.keys())
+                this.tileObserver.observe(c);
+        }
         renderFurnitureCategories() { const old = this.furnitureCategory.value; this.furnitureCategory.replaceChildren(); const all = document.createElement('option'); all.value = ''; all.textContent = 'All furniture categories'; this.furnitureCategory.appendChild(all); for (const c of this.catalog.categories()) {
             const o = document.createElement('option');
             o.value = c;
@@ -2851,41 +3096,87 @@ var PZODT;
             this.furnitureCategory.appendChild(o);
         } if ([...this.furnitureCategory.options].some(o => o.value === old))
             this.furnitureCategory.value = old; }
-        renderFurniture() { const token = ++this.furnitureToken; this.furnitureObserver?.disconnect(); this.furnitureList.replaceChildren(); const hits = this.catalog.search(this.furnitureSearch.value, this.furnitureCategory.value, 300, this.availableOnly.checked); if (!hits.length) {
-            const empty = document.createElement('div');
-            empty.className = 'hint';
-            empty.textContent = this.availableOnly.checked ? 'No matching available furniture. Try another search or disable the availability filter.' : 'No matching furniture.';
-            this.furnitureList.appendChild(empty);
-            return;
-        } const f = document.createDocumentFragment(), previews = []; for (const h of hits) {
-            const d = document.createElement('div');
-            d.className = 'furnitureitem' + (this.selectedFurnitureHit?.groupIndex === h.groupIndex && this.selectedFurnitureHit?.furnitureIndex === h.furnitureIndex ? ' selected' : '');
-            const c = document.createElement('canvas');
-            c.className = 'furniturethumb';
-            c.width = 78;
-            c.height = 72;
-            const t = document.createElement('div');
-            t.className = 'furnituretext';
-            const title = document.createElement('b'), friendly = this.catalog.displayName(h.def, h.group);
-            title.textContent = friendly;
-            title.title = `${h.group.label} · #${h.def.index}`;
-            const meta = document.createElement('small');
-            meta.textContent = `${h.group.label} · #${h.def.index} · ${h.def.entries.length} alternative appearance${h.def.entries.length === 1 ? '' : 's'} · ${h.available}/${h.total} tiles`;
-            t.append(title, meta);
-            d.append(c, t);
-            d.onclick = () => { this.selectedFurnitureHit = h; this.editor.selectFurniture(h.def); this.renderFurniture(); };
-            f.appendChild(d);
-            previews.push({ c, h });
-        } this.furnitureList.appendChild(f); this.furnitureObserver?.disconnect(); this.furnitureObserver = new IntersectionObserver(es => { for (const e of es)
-            if (e.isIntersecting) {
-                const q = previews.find(x => x.c === e.target);
-                if (q) {
-                    this.furnitureObserver?.unobserve(q.c);
-                    this.drawFurniture(q.c, q.h.def, q.h.def.entries[0]?.orient || 'N', () => token === this.furnitureToken && q.c.isConnected).catch(() => { });
-                }
-            } }, { root: this.furnitureList, rootMargin: '120px' }); for (const q of previews)
-            this.furnitureObserver.observe(q.c); }
-        selectionChanged() { document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === this.editor.tool)); this.updateDynamicWallsAt(this.renderer.hover); this.renderSelection(); }
+        renderFurniture() {
+            if (this.assetTab !== 'furniture')
+                return;
+            clearTimeout(this.furnitureSearchTimer);
+            this.furnitureList.inert = false;
+            this.furnitureList.setAttribute('aria-busy', 'false');
+            this.furnitureList.dataset.query = this.furnitureSearch.value;
+            const token = ++this.furnitureToken;
+            this.furnitureObserver?.disconnect();
+            this.furnitureList.replaceChildren();
+            this.furnitureList.scrollTop = 0;
+            const page = this.catalog.furniturePage(this.furnitureSearch.value, this.furnitureCategory.value, this.availableOnly.checked, this.furniturePageNumber, 80);
+            this.furniturePageNumber = page.page;
+            this.updateCatalogPager('furniture', page, 80);
+            if (!page.items.length) {
+                const empty = document.createElement('div');
+                empty.className = 'hint';
+                empty.textContent = this.availableOnly.checked ? 'No objects with a complete appearance. Try another search or disable the availability filter.' : 'No matching furniture.';
+                this.furnitureList.appendChild(empty);
+                return;
+            }
+            const f = document.createDocumentFragment(), previews = new Map();
+            for (const h of page.items) {
+                const d = document.createElement('button');
+                d.type = 'button';
+                d.className = 'furnitureitem';
+                d.dataset.objectId = h.id;
+                const c = document.createElement('canvas');
+                c.className = 'furniturethumb';
+                c.width = 78;
+                c.height = 72;
+                c.setAttribute('aria-hidden', 'true');
+                const t = document.createElement('span');
+                t.className = 'furnituretext';
+                const title = document.createElement('b');
+                title.textContent = h.name;
+                title.title = `${h.group.label} · #${h.def.index}`;
+                const meta = document.createElement('small');
+                meta.textContent = `${h.group.label} · ${h.readyAppearances}/${h.def.entries.length} appearances ready · ${h.available}/${h.total} tiles`;
+                t.append(title, meta);
+                d.append(c, t);
+                d.onclick = () => { this.selectedFurnitureHit = h; this.editor.selectFurniture(h.def); this.syncCatalogSelection(); };
+                f.appendChild(d);
+                previews.set(c, h);
+            }
+            this.furnitureList.appendChild(f);
+            this.syncCatalogSelection();
+            const draw = (c, h) => { const o = this.catalog.availableOrientations(h.def)[0] ?? h.def.entries[0]?.orient ?? 'N'; void this.drawFurniture(c, h.def, o, () => token === this.furnitureToken && c.isConnected).catch(() => { }); };
+            if (typeof IntersectionObserver === 'undefined') {
+                for (const [c, h] of previews)
+                    draw(c, h);
+                return;
+            }
+            this.furnitureObserver = new IntersectionObserver(entries => {
+                for (const e of entries)
+                    if (e.isIntersecting) {
+                        const c = e.target, h = previews.get(c);
+                        if (h) {
+                            this.furnitureObserver?.unobserve(c);
+                            draw(c, h);
+                        }
+                    }
+            }, { root: this.furnitureList, rootMargin: '120px' });
+            for (const c of previews.keys())
+                this.furnitureObserver.observe(c);
+        }
+        syncCatalogSelection() {
+            const asset = this.editor.selectedAsset ? PZODT.parseTileName(this.editor.selectedAsset) : null, tileId = asset ? PZODT.tileCatalogId(asset.tilesetName, asset.tileIndex) : null;
+            const furnitureId = this.editor.selectedFurniture ? this.catalog.hitForDef(this.editor.selectedFurniture)?.id : null;
+            for (const b of this.tileList.querySelectorAll('[data-tile-id]')) {
+                const active = b.dataset.tileId === tileId;
+                b.classList.toggle('selected', active);
+                b.setAttribute('aria-pressed', String(active));
+            }
+            for (const b of this.furnitureList.querySelectorAll('[data-object-id]')) {
+                const active = b.dataset.objectId === furnitureId;
+                b.classList.toggle('selected', active);
+                b.setAttribute('aria-pressed', String(active));
+            }
+        }
+        selectionChanged() { this.syncCatalogSelection(); document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === this.editor.tool || (b.dataset.tool === 'pencil' && this.editor.tool === 'furniture'))); this.updateDynamicWallsAt(this.renderer.hover); void this.renderSelection().catch(err => console.warn('Selection preview unavailable', err)); }
         refreshHeightPresets() { const values = this.tileDefs.placementHeightValues(5); this.heightPresets = [{ label: 'H0', height: 0, count: 0 }, ...values.map(v => ({ label: `H${v.height}`, height: v.height, count: v.count }))]; }
         renderPlacementHeights() { this.placementHeightControls.replaceChildren(); if (!this.editor.selectedAsset && !this.editor.selectedFurniture)
             return; const title = document.createElement('div'); title.className = 'placementHeightTitle'; title.textContent = 'Placement height'; const hint = document.createElement('div'); hint.className = 'placementHeightHint'; hint.textContent = "Adjust the object's placement height here. Use + / − on the keyboard for fine adjustment."; this.placementHeightControls.append(title, hint); const buttons = document.createElement('div'); buttons.className = 'placementHeightButtons'; for (const p of this.heightPresets) {
@@ -2900,24 +3191,22 @@ var PZODT;
             e.preventDefault();
             apply();
         } }; const plus = document.createElement('button'); plus.type = 'button'; plus.textContent = '+'; plus.title = 'Increase placement height (+)'; plus.onclick = () => this.editor.setPlacementHeight(this.editor.placementHeight + 1); custom.append(minus, input, plus); this.placementHeightControls.appendChild(custom); }
-        async renderSelection() { const ctx = this.preview.getContext('2d'); ctx.clearRect(0, 0, this.preview.width, this.preview.height); this.orientationButtons.replaceChildren(); this.renderPlacementHeights(); if (this.editor.selectedAsset) {
-            this.selectionLabel.textContent = this.editor.selectedAsset;
+        async renderSelection() { const token = ++this.selectionToken, guard = () => token === this.selectionToken; const ctx = this.preview.getContext('2d'); ctx.clearRect(0, 0, this.preview.width, this.preview.height); this.orientationButtons.replaceChildren(); this.renderPlacementHeights(); if (this.editor.selectedAsset) {
+            const friendly = this.tileDefs.displayName(this.editor.selectedAsset);
+            this.selectionLabel.textContent = friendly;
             const cat = this.classify(this.editor.selectedAsset), ctx = this.editor.selectedContext;
-            this.selectionInfo.textContent = `${cat}\n${this.editor.selectedAsset}\nHeight: H${this.editor.placementHeight}`;
+            this.selectionInfo.textContent = `${cat}\n${friendly !== this.editor.selectedAsset ? friendly + '\n' : ''}${this.editor.selectedAsset}\nHeight: H${this.editor.placementHeight}`;
             if (ctx) {
                 const w = this.candidateWorld(ctx);
-                await this.assets.drawPreview(this.preview, this.editor.selectedAsset, w.x, w.y);
+                await this.assets.drawPreview(this.preview, this.editor.selectedAsset, w.x, w.y, guard);
             }
             else
-                await this.assets.drawPreview(this.preview, this.editor.selectedAsset);
+                await this.assets.drawPreview(this.preview, this.editor.selectedAsset, 0, 0, guard);
             return;
         } const d = this.editor.selectedFurniture; if (d) {
-            let h = this.selectedFurnitureHit;
-            if (!h || h.def !== d) {
-                h = this.catalog.search('', '', 5000).find(x => x.def === d) ?? null;
-                this.selectedFurnitureHit = h;
-            }
-            const orientations = this.catalog.orientations(d), appearanceIndex = Math.max(0, orientations.indexOf(this.editor.furnitureOrient)), friendly = this.catalog.displayName(d, h?.group ?? null);
+            const h = this.catalog.hitForDef(d);
+            this.selectedFurnitureHit = h;
+            const orientations = this.catalog.orientations(d), available = new Set(this.catalog.availableOrientations(d)), appearanceIndex = Math.max(0, orientations.indexOf(this.editor.furnitureOrient)), friendly = this.catalog.displayName(d, h?.group ?? null);
             this.selectionLabel.textContent = `${friendly} · Appearance ${appearanceIndex + 1}`;
             this.selectionInfo.textContent = `${friendly}${h ? `\n${h.group.label} · #${d.index}` : `\n#${d.index}`}\nHeight: H${this.editor.placementHeight}`;
             const appearanceLabel = document.createElement('span');
@@ -2928,10 +3217,12 @@ var PZODT;
                 const o = orientations[i], b = document.createElement('button');
                 b.textContent = String(i + 1);
                 b.classList.toggle('active', o === this.editor.furnitureOrient);
-                b.onclick = () => { this.editor.furnitureOrient = o; this.selectionChanged(); };
+                b.disabled = !available.has(o);
+                b.title = b.disabled ? 'Required tiles are missing' : `Appearance ${i + 1}`;
+                b.onclick = () => this.editor.selectFurnitureAppearance(o);
                 this.orientationButtons.appendChild(b);
             }
-            await this.drawFurniture(this.preview, d, this.editor.furnitureOrient);
+            await this.drawFurniture(this.preview, d, this.editor.furnitureOrient, guard);
             return;
         } this.selectionLabel.textContent = 'No tile selected'; this.selectionInfo.textContent = 'Nothing selected.'; }
         async drawFurniture(c, d, o, guard = () => true) { const e = this.catalog.entry(d, o); if (!e)

@@ -36,9 +36,23 @@ namespace PZODT {
     setTool(t:ToolName){this.tool=t;if(t==='rect'&&this.selectedFurniture&&(this.catalog.entry(this.selectedFurniture,this.furnitureOrient)?.cells.length??0)!==1)this.onStatus('Rectangle supports 1×1 objects only.');this.refreshPlacementGhost();this.onSelection();}
     setPlacementHeight(height:number){this.placementHeight=Math.max(0,Math.min(128,Math.round(Number(height)||0)));this.refreshPlacementGhost();this.onSelection();}
     selectAsset(n:string){this.selectedAsset=n;this.selectedFurniture=null;this.selectedContext=null;this.tool='pencil';this.placementHeight=0;this.refreshPlacementGhost();this.onSelection();}
-    selectFurniture(d:FurnitureDef){this.selectedFurniture=d;this.selectedAsset=null;this.selectedContext=null;this.tool='furniture';this.placementHeight=0;this.furnitureOrient=d.entries.find(e=>e.orient==='N')?.orient??d.entries[0]?.orient??'N';this.refreshPlacementGhost();this.onSelection();}
+    selectFurniture(d:FurnitureDef){
+      this.selectedFurniture=d;this.selectedAsset=null;this.selectedContext=null;this.tool='furniture';this.placementHeight=0;
+      const available=this.catalog.availableOrientations(d);
+      this.furnitureOrient=available.includes('N')?'N':available[0]??d.entries[0]?.orient??'N';
+      this.refreshPlacementGhost();this.onSelection();
+    }
+    selectFurnitureAppearance(orient:string){
+      const d=this.selectedFurniture;if(!d||!this.catalog.availableOrientations(d).includes(orient))return;
+      this.furnitureOrient=orient;this.refreshPlacementGhost();this.onSelection();
+    }
     clearSelection(){if(!this.selectedAsset&&!this.selectedFurniture)return;this.selectedAsset=null;this.selectedFurniture=null;this.selectedContext=null;this.placementHeight=0;this.renderer.clearPlacementGhost();this.onStatus('Selection cleared.');this.onSelection();}
-    rotateFurniture(delta=1){const d=this.selectedFurniture;if(!d)return;const a=d.entries.map(e=>e.orient),i=Math.max(0,a.indexOf(this.furnitureOrient));this.furnitureOrient=a[(i+delta+a.length)%a.length];this.refreshPlacementGhost();this.onSelection();}
+    rotateFurniture(delta=1){
+      const d=this.selectedFurniture;if(!d)return;
+      const a=this.catalog.availableOrientations(d);if(!a.length){this.onStatus('No complete appearance is available.');return;}
+      const i=a.indexOf(this.furnitureOrient),next=i<0?(delta<0?a.length-1:0):(i+delta+a.length)%a.length;
+      this.selectFurnitureAppearance(a[next]);
+    }
     refreshPlacementGhost(){const p=this.renderer.hover;if(p)this.updatePlacementGhost(p);else this.renderer.clearPlacementGhost();}
 
     private bind(){
@@ -79,7 +93,7 @@ namespace PZODT {
     private assetAvailable(name:string,x:number,y:number){const w=this.worldPoint(x,y);return !!this.catalog.assets.resolveAsset(name,w.x,w.y);}
     private updatePlacementGhost(p:{x:number;y:number}){
       const m=this.map();
-      if((this.tool==='furniture'||this.tool==='pencil')&&this.selectedFurniture){const e=this.catalog.entry(this.selectedFurniture,this.furnitureOrient);if(!e){this.renderer.clearPlacementGhost();return;}const cells:PlacementGhostCell[]=e.cells.map(([dx,dy,name])=>{const x=p.x+dx,y=p.y+dy;return{x,y,z:m.currentLevel,name,valid:x>=0&&y>=0&&x<m.width&&y<m.height&&this.assetAvailable(name,x,y),height:this.placementHeight};});this.renderer.setPlacementGhost(cells);return;}
+      if((this.tool==='furniture'||this.tool==='pencil')&&this.selectedFurniture){const e=this.catalog.entry(this.selectedFurniture,this.furnitureOrient);if(!e){this.renderer.clearPlacementGhost();return;}const cells:PlacementGhostCell[]=e.cells.map(([dx,dy,name])=>{const x=p.x+dx,y=p.y+dy;return{x,y,z:m.currentLevel,name,valid:x>=0&&y>=0&&x<m.width&&y<m.height&&this.assetAvailable(name,x,y),height:this.placementHeight};});if(cells.some(c=>!c.valid))for(const c of cells)c.valid=false;this.renderer.setPlacementGhost(cells);return;}
       if(this.tool==='rect'){const e=this.selectedFurniture?this.catalog.entry(this.selectedFurniture,this.furnitureOrient):null,single=e?.cells.length===1?e.cells[0]:null,name=this.selectedAsset??single?.[2];if(name){const dx=single?.[0]??0,dy=single?.[1]??0,a=this.rectStart??p,x0=Math.min(a.x,p.x),x1=Math.max(a.x,p.x),y0=Math.min(a.y,p.y),y1=Math.max(a.y,p.y),cells:PlacementGhostCell[]=[];for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const tx=x+dx,ty=y+dy;cells.push({x:tx,y:ty,z:m.currentLevel,name,valid:tx>=0&&ty>=0&&tx<m.width&&ty<m.height&&this.assetAvailable(name,tx,ty),height:this.placementHeight});}this.renderer.setPlacementGhost(cells);return;}}
       if(this.tool==='pencil'&&this.selectedAsset){this.renderer.setPlacementGhost([{x:p.x,y:p.y,z:m.currentLevel,name:this.selectedAsset,valid:this.valid(p)&&this.assetAvailable(this.selectedAsset,p.x,p.y),height:this.placementHeight}]);return;}
       this.renderer.clearPlacementGhost();
@@ -92,8 +106,8 @@ namespace PZODT {
 
     private rect(a:{x:number;y:number},b:{x:number;y:number}){const x0=Math.min(a.x,b.x),x1=Math.max(a.x,b.x),y0=Math.min(a.y,b.y),y1=Math.max(a.y,b.y);if(this.selectedAsset){for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)this.paint({x,y},false);}else if(this.selectedFurniture){const e=this.catalog.entry(this.selectedFurniture,this.furnitureOrient),single=e?.cells.length===1?e.cells[0]:null;if(!single){this.onStatus('Rectangle supports 1×1 objects only.');return;}const [dx,dy,name]=single,m=this.map();for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const tx=x+dx,ty=y+dy;if(tx<0||ty<0||tx>=m.width||ty>=m.height||!this.assetAvailable(name,tx,ty))continue;const already=m.layers.some(l=>l.level===m.currentLevel&&l.get(tx,ty,m.width)===name)||m.stack(m.currentLevel,tx,ty).includes(name);if(already)continue;const target=m.findStackLayer(this.classifier(name),m.currentLevel,[{x:tx,y:ty}],true,true);if(target)this.layerChange(target,tx,ty,name,this.placementHeight);}}else return;this.renderer.request();this.onChanged();}
 
-    private candidatesAt(p:{x:number;y:number},includeFiltered=false):PickCandidate[]{const m=this.map(),items:PickCandidate[]=[];for(let i=m.layers.length-1;i>=0;i--){const l=m.layers[i];if(l.level!==m.currentLevel)continue;const n=l.get(p.x,p.y,m.width);if(n&&(includeFiltered||this.visible(n)))items.push({name:n,targetId:l.id,sourceLabel:l.name,category:this.classifier(n),z:m.currentLevel,x:p.x,y:p.y,placementHeight:l.placementHeight(p.x,p.y,m.width)});}if(m.baseVisible&&m.baseOpacity>.001){const s=m.stack(m.currentLevel,p.x,p.y);for(let i=s.length-1;i>=0;i--)if(includeFiltered||this.visible(s[i]))items.push({name:s[i],targetId:'base',sourceLabel:`Imported Base · stack ${i+1}`,category:this.classifier(s[i]),z:m.currentLevel,x:p.x,y:p.y,placementHeight:0,stackIndex:i});}return items;}
-    private pick(p:{x:number;y:number}){const items=this.candidatesAt(p);if(!items.length){this.onStatus('Nothing visible to pick on this cell.');return;}if(items.length===1){const matches=this.catalog.matchesTile(items[0].name,false);if(matches.length===1){this.applyPickFurniture(matches[0],items[0]);return;}if(!matches.length){this.applyPickCandidate(items[0]);return;}}this.onPickCandidates(items,p);}
+    private candidatesAt(p:{x:number;y:number},includeFiltered=false):PickCandidate[]{const m=this.map(),items:PickCandidate[]=[];for(let i=m.layers.length-1;i>=0;i--){const l=m.layers[i];if(l.level!==m.currentLevel||(!includeFiltered&&(!l.visible||l.opacity<=.001)))continue;const n=l.get(p.x,p.y,m.width);if(n&&(includeFiltered||this.visible(n)))items.push({name:n,targetId:l.id,sourceLabel:l.name,category:this.classifier(n),z:m.currentLevel,x:p.x,y:p.y,placementHeight:l.placementHeight(p.x,p.y,m.width)});}if(m.baseVisible&&m.baseOpacity>.001){const s=m.stack(m.currentLevel,p.x,p.y);for(let i=s.length-1;i>=0;i--)if(includeFiltered||this.visible(s[i]))items.push({name:s[i],targetId:'base',sourceLabel:`Imported Base · stack ${i+1}`,category:this.classifier(s[i]),z:m.currentLevel,x:p.x,y:p.y,placementHeight:0,stackIndex:i});}return items;}
+    private pick(p:{x:number;y:number}){const items=this.candidatesAt(p);if(!items.length){this.onStatus('Nothing visible to pick on this cell.');return;}if(items.length===1){const matches=this.catalog.matchesTile(items[0].name,false);if(matches.length===1){const match=matches[0],entry=this.catalog.entry(match.def,match.orient);if(entry&&this.catalog.appearanceAvailable(entry)){this.applyPickFurniture(match,items[0]);return;}}if(!matches.length){this.applyPickCandidate(items[0]);return;}}this.onPickCandidates(items,p);}
     private debug(p:{x:number;y:number}){const items=this.candidatesAt(p,true);if(!items.length){this.onStatus('Nothing to debug on this cell.');return;}this.onDebugCandidates(items,p);}
     private requestErase(p:{x:number;y:number}){const items=this.candidatesAt(p);if(!items.length){this.onStatus('Nothing visible to erase on this cell.');return;}this.onEraseCandidates(items,p);}
     eraseCandidates(items:PickCandidate[]){if(!items.length)return;const m=this.map();this.changes.clear();this.strokeCells.clear();this.strokeId++;let removed=0;const baseGroups=new Map<string,PickCandidate[]>();for(const item of items){if(item.targetId==='base'){const k=`${item.z}:${item.x}:${item.y}`,a=baseGroups.get(k)??[];a.push(item);baseGroups.set(k,a);continue;}const l=m.layers.find(x=>x.id===item.targetId);if(!l||l.level!==item.z)continue;const current=l.get(item.x,item.y,m.width);if(current!==item.name)continue;this.layerChange(l,item.x,item.y,null,0);removed++;}
@@ -106,8 +120,8 @@ namespace PZODT {
       const d=this.selectedFurniture,e=d?this.catalog.entry(d,this.furnitureOrient):null;if(!d||!e)return;const m=this.map(),cells:Array<{x:number;y:number;name:string}>=[];let missing=0,outside=0;
       for(const [dx,dy,n] of e.cells){const x=p.x+dx,y=p.y+dy;if(x<0||y<0||x>=m.width||y>=m.height){outside++;continue;}if(!this.assetAvailable(n,x,y)){missing++;continue;}cells.push({x,y,name:n});}
       if(outside){this.onStatus('Furniture does not fit inside the current map area.');return;}
-      if(!cells.length){this.onStatus('Furniture assets are not available.');return;}
-      const target=m.findStackLayer('Furniture',m.currentLevel,cells,true,true)!;for(const c of cells)this.layerChange(target,c.x,c.y,c.name,this.placementHeight);this.onStatus(`${cells.length} furniture tile(s) placed${missing?` · ${missing} missing`:''}.`);this.renderer.request();this.onChanged();
+      if(missing||!cells.length){this.onStatus('This appearance is missing required tiles. Choose a complete appearance.');return;}
+      const target=m.findStackLayer('Furniture',m.currentLevel,cells,true,true)!;for(const c of cells)this.layerChange(target,c.x,c.y,c.name,this.placementHeight);this.onStatus(`${cells.length} furniture tile(s) placed.`);this.renderer.request();this.onChanged();
     }
     private commit(){const c=[...this.changes.values()];this.changes.clear();this.history.push(c);}
     undo(){const c=this.history.undo(this.map());if(c){this.renderer.invalidateChanges(c);this.renderer.request();this.onChanged();}}

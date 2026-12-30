@@ -147,3 +147,17 @@ body.lightMode .dynamicWallControl .dynamicRoomLabel em,body.lightMode .dynamicR
 .left .tabbody.active{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden}
 .left .tabbody.active>*:not(.tilelist):not(.furniturelist){flex:0 0 auto}
 .left .tilelist,.left .furniturelist{flex:1 1 auto;min-height:0;overflow-y:auto;align-content:start;scrollbar-gutter:stable}
+
+/* Indexed catalog with independent scrolling and paged results. */
+.catalogPager{display:flex;align-items:center;gap:6px;justify-content:space-between;padding:6px 0 0;border-top:1px solid #343e46;margin-top:5px}
+.catalogPager span{min-width:0;flex:1;text-align:center;font-size:11px;font-variant-numeric:tabular-nums}
+.catalogPager button{flex:0 0 30px;font-size:16px;line-height:18px;padding:3px 6px}
+body.lightMode .catalogPager{border-color:#bdc8d0}
+.tilelist>.hint{grid-column:1/-1}
+.tilecard,.furnitureitem{color:inherit;font:inherit;text-align:left;align-self:start;max-width:100%}
+.furnitureitem{flex:0 0 auto;width:100%}
+.tilecard .tilemeta{font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#8fa1ad}
+body.lightMode .tilecard .tilemeta{color:#60717d}
+.tilecard:focus-visible,.furnitureitem:focus-visible{outline:2px solid #4aa3df;outline-offset:-2px}
+
+.tilecard .name,.tilecard .tilemeta{display:block}
