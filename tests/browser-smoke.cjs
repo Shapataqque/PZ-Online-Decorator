@@ -21,6 +21,10 @@ const srv=http.createServer((req,res)=>{
     await page.evaluateOnNewDocument(()=>{try{localStorage.setItem('pzodt.tutorialSeen','1')}catch{}});
     await page.goto('http://127.0.0.1:'+srv.address().port+'/',{waitUntil:'load'});
     await page.waitForFunction(()=>!!window.pzOnlineDecorationTool,{timeout:15000});
+    const debugMode=await page.evaluate(()=>{const a=window.pzOnlineDecorationTool,old=a.editor.tool;a.editor.setTool('debug');const selected=a.editor.tool==='debug';a.editor.setTool(old);return {configured:window.PZODT_RELEASE_CONFIG.devTools===true,selected,button:!!document.querySelector('[data-tool=debug]'),audit:!!document.querySelector('#exportFilterAuditBtn')};});
+    assert.equal(debugMode.selected,debugMode.configured,'debug tool gate');
+    assert.equal(debugMode.button,debugMode.configured,'debug UI only on dev');
+    assert.equal(debugMode.audit,debugMode.configured,'audit UI only on dev');
     await page.evaluate(async()=>{
       const a=window.pzOnlineDecorationTool,c=document.createElement('canvas');c.width=64;c.height=128;
       const cx=c.getContext('2d');cx.fillStyle='#80a090';cx.fillRect(0,64,64,32);

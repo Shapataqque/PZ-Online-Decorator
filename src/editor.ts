@@ -5,7 +5,7 @@
  */
 namespace PZODT {
   export class EditorController{
-    tool:ToolName='pencil';
+    tool:ToolName='pencil';debugEnabled=false;
     selectedAsset:string|null=null;
     selectedFurniture:FurnitureDef|null=null;
     selectedContext:PickCandidate|null=null;
@@ -34,7 +34,7 @@ namespace PZODT {
       public history:History
     ){this.bind();}
 
-    setTool(t:ToolName){this.tool=t;if(t==='rect'&&this.selectedFurniture&&(this.catalog.entry(this.selectedFurniture,this.furnitureOrient)?.cells.length??0)!==1)this.onStatus('Rectangle supports 1×1 objects only.');this.refreshPlacementGhost();this.onSelection();}
+    setTool(t:ToolName){if(t==='debug'&&!this.debugEnabled)return;this.tool=t;if(t==='rect'&&this.selectedFurniture&&(this.catalog.entry(this.selectedFurniture,this.furnitureOrient)?.cells.length??0)!==1)this.onStatus('Rectangle supports 1×1 objects only.');this.refreshPlacementGhost();this.onSelection();}
     setPlacementHeight(height:number){this.placementHeight=Math.max(0,Math.min(128,Math.round(Number(height)||0)));this.refreshPlacementGhost();this.onSelection();}
     selectAsset(n:string){this.selectedAsset=n;this.selectedFurniture=null;this.selectedContext=null;this.tool='pencil';this.placementHeight=0;this.refreshPlacementGhost();this.onSelection();}
     selectFurniture(d:FurnitureDef){
@@ -76,7 +76,7 @@ namespace PZODT {
       this.renderer.overlay.focus();this.isDown=true;this.last={x:e.clientX,y:e.clientY};this.pan=this.tool==='pan'||e.button===1||e.button===2||e.shiftKey;this.changes.clear();this.strokeCells.clear();this.strokeId++;this.renderer.overlay.setPointerCapture(e.pointerId);if(this.pan)return;
       const p=this.point(e);if(!this.valid(p))return;
       if(this.tool==='picker'){this.pick(p);return;}
-      if(this.tool==='debug'){this.debug(p);return;}
+      if(this.tool==='debug'){if(this.debugEnabled)this.debug(p);return;}
       if(this.tool==='stack'){const items=this.candidatesAt(p,true);if(items.length)this.onStackCandidates(items,p);else this.onStatus('Nothing to reorder on this cell.');return;}
       if(this.tool==='eraser'){this.requestErase(p);return;}
       if(this.tool==='rect'){this.rectStart=p;this.updatePlacementGhost(p);return;}

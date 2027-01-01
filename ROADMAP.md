@@ -1,8 +1,8 @@
 # PZ Online Decoration Tool — approved release roadmap
 
-**Approved scope:** 30 December 2026. Production is v1.3.0 on `main`; ongoing development is on `dev`. Each release is accepted and published separately. The project owner reports that The Indie Stone has granted permission to use game files for the centralized media workflow; verify the exact permitted files, distribution/hosting scope and any conditions before deploying assets. Keep debug/audit tooling dev-only. No new game asset binaries are added by the v1.4 catalog work.
+**Approved scope:** 30 December 2026. Production release v1.4.0 approved for `main` on 1 January 2027; ongoing development is on `dev`. Each release is accepted and published separately. The project owner reports that The Indie Stone has granted permission to use game files for the centralized media workflow; verify the exact permitted files, distribution/hosting scope and any conditions before deploying assets. Keep debug/audit tooling dev-only. No new game asset binaries are added by the v1.4 catalog work.
 
-## v1.4 — Core Improvements (release candidate: owner acceptance pending)
+## v1.4 — Core Improvements (owner-approved release: 1 January 2027)
 **Goal:** strengthen the existing editor and establish the shared data model for future releases.
 
 - [x] Sticky search and filters on both asset lists.
@@ -16,8 +16,8 @@
 - [x] Sprite drawing order and stack editing: preserve imported base order, handle newly placed floors/structural objects and height offsets correctly, and test overlapping/multi-floor objects.
 - [x] Enable Dynamic Room Filter during furniture placement as well as Pencil mode.
 - [x] Improve Dynamic Room Filter behavior on imported and edited rooms with directional per-sprite occlusion and bounded room detection; imported room geometry is a fallback. Synthetic fixtures validate edge handling.
-- [ ] Owner acceptance via `TEST_CHECKLIST_v1.4.md` (synthetic regression and Chromium smoke tests provided). Real-media regression: valid/invalid/partial media, reload and permission revocation, Chrome/Edge/Firefox/macOS, coordinate and world import, old project JSON, 64x64+ performance, debug/audit workflow.
-- [ ] Finalize user-facing v1.4 changelog and clean production release; owner acceptance before publishing.
+- [ ] Extended real-media/browser regression from `TEST_CHECKLIST_v1.4.md` (owner tested RC builds and approved publication; full cross-version/browser matrix remains unverified): valid/invalid/partial media, reload and permission revocation, Chrome/Edge/Firefox/macOS, coordinate and world import, old project JSON, 64x64+ performance, debug/audit workflow.
+- [x] Owner approved publication on 1 January 2027. Finalized v1.4 changelog and production build with debug/audit disabled.
 
 **Dependencies:** stable tile identity + classification + read contract → reliable rendering, object operations, hosted data, mod compatibility and game-rule calculations.
 

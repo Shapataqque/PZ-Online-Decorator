@@ -2073,6 +2073,7 @@ var PZODT;
             this.visible = visible;
             this.history = history;
             this.tool = 'pencil';
+            this.debugEnabled = false;
             this.selectedAsset = null;
             this.selectedFurniture = null;
             this.selectedContext = null;
@@ -2094,7 +2095,8 @@ var PZODT;
             this.onEraseCandidates = () => { };
             this.bind();
         }
-        setTool(t) { this.tool = t; if (t === 'rect' && this.selectedFurniture && (this.catalog.entry(this.selectedFurniture, this.furnitureOrient)?.cells.length ?? 0) !== 1)
+        setTool(t) { if (t === 'debug' && !this.debugEnabled)
+            return; this.tool = t; if (t === 'rect' && this.selectedFurniture && (this.catalog.entry(this.selectedFurniture, this.furnitureOrient)?.cells.length ?? 0) !== 1)
             this.onStatus('Rectangle supports 1×1 objects only.'); this.refreshPlacementGhost(); this.onSelection(); }
         setPlacementHeight(height) { this.placementHeight = Math.max(0, Math.min(128, Math.round(Number(height) || 0))); this.refreshPlacementGhost(); this.onSelection(); }
         selectAsset(n) { this.selectedAsset = n; this.selectedFurniture = null; this.selectedContext = null; this.tool = 'pencil'; this.placementHeight = 0; this.refreshPlacementGhost(); this.onSelection(); }
@@ -2182,7 +2184,8 @@ var PZODT;
                 return;
             }
             if (this.tool === 'debug') {
-                this.debug(p);
+                if (this.debugEnabled)
+                    this.debug(p);
                 return;
             }
             if (this.tool === 'stack') {
@@ -2625,7 +2628,7 @@ var PZODT;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
-    const APP_VERSION = '1.4.0-rc.2';
+    const APP_VERSION = '1.4.0';
     const el = (id) => document.getElementById(id);
     const storeGet = (k) => { try {
         return localStorage.getItem(k);
@@ -2707,6 +2710,7 @@ var PZODT;
             this.dynamicWallToggle = el('dynamicWallToggle');
             this.renderer = new PZODT.WebGLMapRenderer(el('glCanvas'), el('overlayCanvas'), this.assets, () => this.map, this.camera, n => this.classify(n), c => this.filters.get(c) !== false, n => this.tileDefs.surfaceInfo(n));
             this.editor = new PZODT.EditorController(this.renderer, () => this.map, this.catalog, n => this.classify(n), n => this.objectVisible(n), this.history);
+            this.editor.debugEnabled = releaseConfig().devTools === true;
             this.editor.onStatus = s => this.setStatus(s);
             this.editor.onChanged = () => this.mapChanged();
             this.editor.onSelection = () => this.selectionChanged();
@@ -2743,7 +2747,8 @@ var PZODT;
             return c; c = this.tileDefs.classify(n, this.catalog.furnitureTiles, this.catalog.viewCategoryOverride(n)); this.classificationCache.set(n, c); return c; }
         objectVisible(n) { return this.filters.get(this.classify(n)) !== false; }
         setStatus(s) { this.status.textContent = s; }
-        updateMediaUi(state, message = '') { const ready = state === 'ready', busy = state === 'indexing', datasets = el('datasetSelect').options.length && !!el('datasetSelect').value; document.body.classList.toggle('mediaNeeded', !ready); const choose = el('chooseMediaBtn'), noticeChoose = el('mediaNoticeChooseBtn'), loadWorld = el('loadLocationBtn'), load = el('loadBtn'), audit = el('exportFilterAuditBtn'), notice = el('mediaNoticeText'), loadStatus = el('loadStatus'); choose.disabled = busy; noticeChoose.disabled = busy; choose.textContent = ready ? 'Change Media Folder…' : busy ? 'Indexing Media…' : 'Choose Media Folder…'; loadWorld.disabled = !ready || !datasets; loadWorld.title = ready && !datasets ? 'No paired map files found. Select the full media folder containing maps and texturepacks.' : ''; loadWorld.classList.toggle('primary', ready && !!datasets); choose.classList.toggle('primary', !ready); load.disabled = !ready || !datasets; audit.disabled = !ready; if (message) {
+        updateMediaUi(state, message = '') { const ready = state === 'ready', busy = state === 'indexing', datasets = el('datasetSelect').options.length && !!el('datasetSelect').value; document.body.classList.toggle('mediaNeeded', !ready); const choose = el('chooseMediaBtn'), noticeChoose = el('mediaNoticeChooseBtn'), loadWorld = el('loadLocationBtn'), load = el('loadBtn'), audit = el('exportFilterAuditBtn'), notice = el('mediaNoticeText'), loadStatus = el('loadStatus'); choose.disabled = busy; noticeChoose.disabled = busy; choose.textContent = ready ? 'Change Media Folder…' : busy ? 'Indexing Media…' : 'Choose Media Folder…'; loadWorld.disabled = !ready || !datasets; loadWorld.title = ready && !datasets ? 'No paired map files found. Select the full media folder containing maps and texturepacks.' : ''; loadWorld.classList.toggle('primary', ready && !!datasets); choose.classList.toggle('primary', !ready); load.disabled = !ready || !datasets; if (audit)
+            audit.disabled = !ready; if (message) {
             notice.textContent = message;
             loadStatus.textContent = message;
         }
@@ -2772,7 +2777,8 @@ var PZODT;
             el('openJsonBtn').onclick = () => el('jsonInput').click();
             el('settingsBtn').onclick = () => el('settingsDialog').showModal();
             el('settingsCloseBtn').onclick = el('settingsDoneBtn').onclick = () => el('settingsDialog').close();
-            el('exportFilterAuditBtn').onclick = () => this.exportViewFilterAudit();
+            if (releaseConfig().devTools === true && el('exportFilterAuditBtn'))
+                el('exportFilterAuditBtn').onclick = () => this.exportViewFilterAudit();
             this.graphicsQuality.onchange = () => { const q = this.graphicsQuality.value; storeSet('pzodt.graphicsQuality', q); this.renderer.setQuality(q); setTimeout(() => this.renderer.center(), 0); this.setStatus(`Graphics: ${q}.`); };
             this.performanceStatsToggle.onchange = () => { storeSet('pzodt.performanceStats', this.performanceStatsToggle.checked ? '1' : '0'); this.setPerformanceStats(this.performanceStatsToggle.checked); };
             el('tutorialBtn').onclick = () => { el('settingsDialog').close(); this.openTutorial(); };
@@ -2814,9 +2820,11 @@ var PZODT;
             el('versionHistoryBtn').onclick = () => el('versionHistoryDialog').showModal();
             el('versionHistoryCloseBtn').onclick = () => el('versionHistoryDialog').close();
             el('pickerCloseBtn').onclick = el('pickerCancelBtn').onclick = () => el('pickerDialog').close();
-            el('debugPickerCloseBtn').onclick = el('debugPickerCancelBtn').onclick = () => el('debugPickerDialog').close();
-            el('debugInfoCloseBtn').onclick = el('debugInfoDoneBtn').onclick = () => el('debugInfoDialog').close();
-            el('copyDebugBtn').onclick = () => this.copyDebugInfo();
+            if (releaseConfig().devTools === true && el('debugPickerDialog')) {
+                el('debugPickerCloseBtn').onclick = el('debugPickerCancelBtn').onclick = () => el('debugPickerDialog').close();
+                el('debugInfoCloseBtn').onclick = el('debugInfoDoneBtn').onclick = () => el('debugInfoDialog').close();
+                el('copyDebugBtn').onclick = () => this.copyDebugInfo();
+            }
             el('eraseCloseBtn').onclick = el('eraseCancelBtn').onclick = () => el('eraseDialog').close();
             el('eraseSelectedBtn').onclick = () => this.confirmEraseSelection();
             this.dynamicWallToggle.onchange = () => { storeSet('pzodt.dynamicWallFilter', this.dynamicWallToggle.checked ? '1' : '0'); this.updateDynamicWallsAt(this.renderer.hover); };
@@ -2907,7 +2915,8 @@ var PZODT;
                 dialog.showModal();
         }
         debugPayload(c) { const name = c.name, parsed = PZODT.parseTileName(name), world = this.candidateWorld(c), classification = this.tileDefs.classifyDetailed(name, this.catalog.furnitureTiles, this.catalog.viewCategoryOverride(name)), catalogOverride = this.catalog.viewCategoryOverride(name), matches = this.catalog.matchesTile(name, false), asset = this.assets.resolveAsset(name, world.x, world.y) ?? this.assets.asset(name); return { tile: { name, displayName: this.tileDefs.displayName(name), tilesetName: parsed.tilesetName, tileIndex: parsed.tileIndex }, pickedFrom: { sourceLabel: c.sourceLabel, targetId: c.targetId, local: { x: c.x, y: c.y, z: c.z }, world: { x: world.x, y: world.y, z: c.z }, stackIndex: c.stackIndex ?? null, sourcePlacementHeight: c.placementHeight ?? 0, newPlacementHeight: this.editor.placementHeight }, viewFilter: { category: classification.category, ruleSource: classification.source, rule: classification.rule, catalogOverride, buildingTileCategories: this.tileDefs.buildingCategories(name) }, surface: this.tileDefs.surfaceInfo(name), asset: asset ? { ...asset } : null, properties: this.tileDefs.properties(name), furnitureMatches: matches.map(m => ({ group: m.group.label, groupIndex: m.groupIndex, furnitureIndex: m.furnitureIndex, definitionIndex: m.def.index, layer: m.def.layer, orientation: m.orient, selectedEntryCells: this.catalog.entry(m.def, m.orient)?.cells ?? [], allEntries: m.def.entries.map(e => ({ orientation: e.orient, cells: e.cells })) })) }; }
-        showDebugChoices(items, p) { const box = el('debugChoices'); box.replaceChildren(); el('debugPickerInfo').textContent = `Choose an object to inspect at ${p.x}, ${p.y}, Z ${this.map.currentLevel}. Filtered objects are included.`; for (const item of items) {
+        showDebugChoices(items, p) { if (releaseConfig().devTools !== true)
+            return; const box = el('debugChoices'); box.replaceChildren(); el('debugPickerInfo').textContent = `Choose an object to inspect at ${p.x}, ${p.y}, Z ${this.map.currentLevel}. Filtered objects are included.`; for (const item of items) {
             const b = document.createElement('button');
             b.type = 'button';
             b.className = 'pickerChoice';
@@ -2924,9 +2933,10 @@ var PZODT;
             this.drawCandidatePreview(cv, item).catch(() => { });
         } const d = el('debugPickerDialog'); if (!d.open)
             d.showModal(); }
-        showDebugInfo(item) { this.lastDebugText = JSON.stringify(this.debugPayload(item), null, 2); el('debugInfoContent').textContent = this.lastDebugText; const d = el('debugInfoDialog'); if (!d.open)
+        showDebugInfo(item) { if (releaseConfig().devTools !== true)
+            return; this.lastDebugText = JSON.stringify(this.debugPayload(item), null, 2); el('debugInfoContent').textContent = this.lastDebugText; const d = el('debugInfoDialog'); if (!d.open)
             d.showModal(); }
-        async copyDebugInfo() { if (!this.lastDebugText)
+        async copyDebugInfo() { if (releaseConfig().devTools !== true || !this.lastDebugText)
             return; try {
             await navigator.clipboard.writeText(this.lastDebugText);
             this.setStatus('Tile debug copied to clipboard.');
@@ -3245,6 +3255,8 @@ var PZODT;
             this.setStatus(`JSON error: ${String(err.message || err)}`);
         } inp.value = ''; }
         exportViewFilterAudit() {
+            if (releaseConfig().devTools !== true)
+                return;
             if (!this.mediaReadySignature) {
                 this.setStatus('Choose and finish indexing the media folder before exporting the audit.');
                 return;

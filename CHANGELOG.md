@@ -1,31 +1,14 @@
 # Changelog
 
-## 1.4.0-rc.2 — 1 January 2027 (dev acceptance fixes)
+## 1.4.0 — 1 January 2027
 
-- Show a modal after media indexing: success, texture-only partial result, or failure with an actionable message. Unrelated folders are rejected before replacing loaded media.
-- Deduplicate Picker catalog aliases by actual clicked sprite footprint. Keep individual tile selection as a compact secondary action and incomplete catalog suggestions collapsed.
-- Hide front-facing wall trim using catalog orientation and wall-edge information; distinguish non-blocking corner posts from physical walls and include the outer front corner. Regression cases: walls_interior_detailing_01_49 and walls_exterior_house_02_67.
-- Clarify Building (structural subset) versus Tiles (all sprites) via tab tooltips.
-- Add media result dialog, Picker alias and reported room-filter regression tests. No v1.5 work or production release.
-
-## 1.4.0-rc.1 — 30 December 2026 (dev acceptance candidate)
-
-- Keep asset search and filters visible while scrolling.
-- Apply furniture availability before the result limit.
-- Improve media validation and retain an authorized local folder handle in supported browsers.
-- Add an indexed, ranked asset catalog with name, category, ID, metadata and synonym matching.
-- Add a Building tab with separate structural categories; keep Furniture and Tiles.
-- Add paginated results, exact counts, lazy tile previews and keyboard-accessible selection.
-- Use canonical tile IDs and a shared read-side AssetProvider contract.
-- Prefer complete furniture appearances, disable missing variants, refresh placement ghosts on rotation, and prevent partial furniture placement.
-- Improve Picker with footprint verification, raw tile selection, readable names and verified alternate appearances.
-- Draw newly added flooring and structural sprites beneath existing furniture by default while preserving imported stack order.
-- Add Draw order (7) with per-cell front/back controls, reset, Undo/Redo and JSON persistence (schema v5; older saves supported).
-- Allow the same raw sprite at different placement heights; retain all parts of multi-tile appearances, including shared cells.
-- Improve Dynamic Room Filter with directional sprite-level front-wall occlusion, edited enclosed-room detection, imported-room fallback and caching.
-- Explain missing paired map files and distinguish texture readiness from world-map readiness.
-- Add synthetic editor regression and Chromium integration tests; real-media acceptance checklist in TEST_CHECKLIST_v1.4.md.
-- Record the approved v1.4–v2.0 roadmap and continuation prompt. The hosted original-media workflow is planned for v1.5.
+- Improved searchable asset catalog with structural Building categories, synonyms, metadata and tile IDs, pagination and sticky search controls.
+- Added local media reconnection in supported browsers and clear success, partial and error messages.
+- Improved Picker with deduplicated complete furniture matches, individual tile selection and verified alternative appearances.
+- Improved sprite placement, including multi-tile objects and placement heights.
+- Added Draw Order (7) to move individual sprites in front of or behind others, with Reset, Undo/Redo and JSON persistence.
+- Improved Dynamic Room Filter in imported and manually created enclosed rooms, including wall trims and corner posts.
+- Existing local-media and older JSON workflows remain supported.
 
 ## 1.3.0 — 14 October 2026
 
