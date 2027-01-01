@@ -66,7 +66,37 @@ const srv=http.createServer((req,res)=>{
     await page.click('#redoBtn');
     assert.equal(await page.evaluate(()=>window.pzOnlineDecorationTool.editor.candidatesAt({x:3,y:3},true)[0].name),'floors_test_0');
     await page.evaluate(()=>{const a=window.pzOnlineDecorationTool;const data=a.map.toJSON();a.validateProjectData(data);const malformed={...data,stackOrders:[['0:999:999',['x']]]};let rejected=false;try{a.validateProjectData(malformed)}catch{rejected=true}if(!rejected)throw Error('Malformed order was accepted');});
+    // Use the reported catalog alias with synthetic texture data, not game assets.
+    await page.evaluate(async()=>{
+      const a=window.pzOnlineDecorationTool,c=document.createElement('canvas');c.width=64;c.height=128;c.getContext('2d').fillRect(0,0,10,10);
+      const blob=await new Promise(r=>c.toBlob(r,'image/png')),sid=a.assets.addImageSource('synthetic picker fixture',blob,64,128);
+      const add=(tileIndex)=>a.assets.addAsset({name:'location_community_school_01_'+tileIndex,sourceId:sid,tilesetName:'location_community_school_01',tileIndex,sx:0,sy:0,sw:64,sh:128,frameW:64,frameH:128,offsetX:0,offsetY:0,scale:1});
+      for(const i of [30,31,22,23])add(i);
+      a.map.setStack(0,4,4,['floors_test_0','location_community_school_01_31']);a.map.setStack(0,4,5,['location_community_school_01_30']);a.catalog.invalidateSearch();a.editor.setTool('picker');
+      a.showPickerChoices(a.editor.candidatesAt({x:4,y:4}),{x:4,y:4});
+    });
+    assert.equal(await page.$$eval('#pickerChoices .pickerFurnitureChoice',e=>e.length),1,'one complete furniture row');
+    assert.equal(await page.$$eval('#pickerChoices .pickerRawAction',e=>e.length),1,'single tile is a compact secondary action');
+    await page.click('#pickerChoices .pickerRawAction');
+    assert.equal(await page.evaluate(()=>window.pzOnlineDecorationTool.editor.selectedAsset),'location_community_school_01_31');
+    assert.equal(await page.$eval('#pickerDialog',e=>e.open),false);
+    // Media index outcome: unrelated folder, texture-only, paired dataset, and an unreadable pack.
+    const loadFixture=async(kind)=>page.evaluate(async(kind)=>{
+      const app=window.pzOnlineDecorationTool,c=document.createElement('canvas');c.width=64;c.height=128;c.getContext('2d').fillRect(0,0,64,128);
+      const blob=await new Promise(r=>c.toBlob(r,'image/png')),f=(data,name,path)=>{const file=new File([data],name);Object.defineProperty(file,'webkitRelativePath',{value:path});return file;};
+      let files=[];
+      if(kind==='wrong')files=[f(blob,'photo.png','Pictures/photo.png')];
+      if(kind==='partial'||kind==='full')files=[f(blob,'fixture_test.png','media/textures/fixture_test.png')];
+      if(kind==='full')files.push(f('header fixture','0_0.lotheader','media/maps/Test/0_0.lotheader'),f('pack fixture','world_0_0.lotpack','media/maps/Test/world_0_0.lotpack'));
+      if(kind==='broken')files=[f('invalid pack','bad.pack','media/texturepacks/bad.pack')];
+      await app.loadMediaSelection(files);return {open:document.querySelector('#mediaResultDialog').open,state:document.querySelector('#mediaResultDialog').dataset.result,title:document.querySelector('#mediaResultTitle').textContent,loadDisabled:document.querySelector('#loadLocationBtn').disabled};
+    },kind);
+    let result=await loadFixture('wrong');assert.equal(result.open,true);assert.equal(result.state,'error');assert.match(result.title,/failed/i);await page.click('#mediaResultOkBtn');
+    result=await loadFixture('partial');assert.equal(result.state,'partial');assert.equal(result.loadDisabled,true);await page.click('#mediaResultOkBtn');
+    result=await loadFixture('full');assert.equal(result.state,'success');assert.equal(result.loadDisabled,false);await page.click('#mediaResultOkBtn');
+    result=await loadFixture('wrong');assert.equal(result.state,'error');assert.equal(result.loadDisabled,false,'valid old media stays available after wrong folder');await page.click('#mediaResultOkBtn');
+    result=await loadFixture('broken');assert.equal(result.state,'error');assert.equal(result.loadDisabled,true);await page.click('#mediaResultOkBtn');
     assert.equal(errors.length,0,errors.join('\n'));
-    console.log('PASS: Chromium WebGL startup, Building filters, sticky search, pagination, search, selection, unavailable appearances, stack modal, Undo/Redo, JSON validation');
+    console.log('PASS: Chromium WebGL startup, Building filters, sticky search, pagination, search, selection, unavailable appearances, stack modal, Undo/Redo, JSON validation, Picker deduplication, media success/partial/error dialogs');
   }finally{if(browser)await browser.close();srv.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

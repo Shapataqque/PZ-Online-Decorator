@@ -1,6 +1,6 @@
 // Synthetic fixture regression — no original game media required.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const ctx=vm.createContext({console,addEventListener(){},File,URL});
+const ctx=vm.createContext({console,addEventListener(){},File,URL,window:{addEventListener(){}}});
 vm.runInContext(fs.readFileSync('dist/app.js','utf8'),ctx);
 const P=ctx.PZODT,plain=x=>JSON.parse(JSON.stringify(x));
 const map=new P.PZMapModel(8,8),classify=n=>n.startsWith('floor')?'Floor':n.startsWith('wall')?'Wall':n.startsWith('door')?'Doors & Windows':'Furniture';
@@ -26,7 +26,7 @@ const room=new P.PZMapModel(8,8);
 for(const y of [2,3]){room.setStack(0,2,y,['wall_W']);room.setStack(0,4,y,['wall_W']);}
 for(const x of [2,3]){room.setStack(0,x,2,[...room.stack(0,x,2),'wall_N']);room.setStack(0,x,4,['wall_N']);}
 room.setStack(0,4,2,['wall_W','wall_N','chair_0']);
-const edge=n=>new Set(n==='wall_W'?['W']:n==='wall_N'?['N']:[]);
+const edge=n=>({kind:'wall',edges:new Set(n==='wall_W'?['W']:n==='wall_N'?['N']:[])});
 const mask=P.roomOccluders(room,{x:2,y:2},classify,edge);
 assert.equal(mask.size,4);const front=room.cellEntries(0,4,2,classify);assert(mask.has(P.sceneSpriteKey(0,4,2,front[0].entryId)));assert(!mask.has(P.sceneSpriteKey(0,4,2,front[1].entryId)));
 assert.equal(P.roomOccluders(room,{x:0,y:0},classify,edge).size,0);
@@ -40,3 +40,39 @@ const catalog=new P.CatalogManager(assets,defs);
 assert.deepEqual(plain(catalog.rawAlternatives('wall_test_0')),['wall_test_0','wall_test_1']);assert.deepEqual(plain(catalog.rawAlternatives('wall_test_1')),['wall_test_0','wall_test_1']);
 assert.deepEqual(plain(catalog.rawAlternatives('wall_test_2')),['wall_test_2']);
 console.log('PASS: semantic stack order, per-cell reorder, Undo/Redo, JSON roundtrip and legacy save, directional room masks, outdoor/open room, metadata alternatives');
+
+// The exact reported IDs are tested using the repository's catalog metadata and
+// synthetic walls. No original game textures or map files are needed.
+const gameCatalog=new P.CatalogManager({asset:()=>({})},new P.TileDefDatabase());
+const geometry=n=>n==='wall_N'||n==='wall_W'?edge(n):gameCatalog.roomGeometry(n);
+const trimN='walls_interior_detailing_01_49',trimW='walls_interior_detailing_01_48',pillar='walls_exterior_house_02_67';
+assert.equal(geometry(trimN).kind,'trim');assert.deepEqual([...geometry(trimN).edges],['N']);
+assert.equal(geometry(pillar).kind,'post');assert.equal(P.roomWallGeometry('walls_exterior_house_02_067',{}).kind,'post');
+const edited=new P.PZMapModel(8,8);
+for(const y of [2,3]){edited.setStack(0,2,y,['wall_W']);edited.setStack(0,4,y,['wall_W']);}
+for(const x of [2,3]){edited.setStack(0,x,2,[...edited.stack(0,x,2),'wall_N']);edited.setStack(0,x,4,['wall_N']);}
+edited.setStack(0,2,2,[...edited.stack(0,2,2),trimN,pillar]); // rear trim/post
+edited.setStack(0,2,4,['wall_N',trimN,trimW,'chair_0']); // perpendicular trim stays visible
+edited.setStack(0,4,3,['wall_W',trimW]);
+edited.setStack(0,4,4,[pillar]); // shared front corner is diagonally outside the room
+const mask2=P.roomOccluders(edited,{x:3,y:3},classify,geometry);
+const hidden=(x,y,name,mask=mask2)=>{const e=edited.cellEntries(0,x,y,classify).find(e=>e.name===name);return mask.has(P.sceneSpriteKey(0,x,y,e.entryId));};
+assert(hidden(2,4,trimN));assert(hidden(4,3,trimW));assert(hidden(4,4,pillar));
+assert(!hidden(2,4,trimW));assert(!hidden(2,4,'chair_0'));assert(!hidden(2,2,trimN));assert(!hidden(2,2,pillar));
+assert.equal(P.roomOccluders(edited,{x:0,y:0},classify,geometry).size,0);
+// Removing the real wall leaves trim behind. Trim/post must not seal the opening.
+edited.setStack(0,4,3,[trimW]);assert.equal(P.roomOccluders(edited,{x:3,y:3},classify,geometry).size,0);
+// Imported geometry fallback still hides trim and the front vertex.
+edited.roomRegions=[{id:'r',name:'room',level:0,buildingIndex:0,rects:[{x:2,y:2,w:2,h:2}]}];
+const importedMask=P.roomOccluders(edited,{x:3,y:3},classify,geometry);assert(hidden(2,4,trimN,importedMask));assert(hidden(4,4,pillar,importedMask));assert(!hidden(2,2,pillar,importedMask));
+const mapPicker=new P.PZMapModel(8,8),renderer={overlay:{addEventListener(){}},hover:null,clearPlacementGhost(){}};
+const picker=new P.EditorController(renderer,()=>mapPicker,gameCatalog,classify,()=>true,new P.History());
+for(const [first,other] of [['location_community_school_01_31','location_community_school_01_30'],['location_business_office_generic_01_1','location_business_office_generic_01_0']]){
+  mapPicker.setStack(0,2,2,[first]);mapPicker.setStack(0,2,3,[other]);
+  assert.equal(gameCatalog.matchesTile(first,false).length,2,'fixture has aliases across catalog groups');
+  const item=picker.candidatesAt({x:2,y:2})[0],choices=picker.pickerMatches(item);
+  assert.equal(choices.length,1,'same visual footprint occurs once');assert.equal(choices[0].complete,true);
+  picker.pick({x:2,y:2});assert.equal(picker.selectedFurniture,choices[0].match.def);
+  mapPicker.setStack(0,2,3,[]);assert.equal(picker.pickerMatches(item).length,1);assert.equal(picker.pickerMatches(item)[0].complete,false);
+}
+console.log('PASS: reported Map of USA and Office Desk aliases, catalog trim orientation, reported front pillar, unrelated trim and open/closed rooms');

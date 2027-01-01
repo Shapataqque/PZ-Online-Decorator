@@ -788,10 +788,11 @@ var PZODT;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
+    const enabled = (value) => !/^(false|0|no|off)$/i.test(String(value).trim());
     function structuralEdges(properties) {
         const edges = new Set();
         for (const [key, value] of Object.entries(properties)) {
-            if (/^(false|0|no|off)$/i.test(String(value).trim()))
+            if (!enabled(value))
                 continue;
             const m = key.match(/^(?:wall|doorwall|door|windowwall|window|cut|collide)(NW|SE|N|E|S|W)(?:trans)?$/i);
             if (m)
@@ -801,7 +802,24 @@ var PZODT;
         return edges;
     }
     PZODT.structuralEdges = structuralEdges;
-    function roomOccluders(map, p, classify, edgeFor, memo) {
+    function roomWallGeometry(name, properties, orientations = [], catalogTrim = false) {
+        const canonical = PZODT.canonicalSprite(name), keys = Object.entries(properties).filter(([, v]) => enabled(v)).map(([k]) => k.toLowerCase());
+        if (canonical === 'walls_exterior_house_02_67' || (keys.includes('wallse') && !keys.some(k => /^wall(?:nw|n|e|s|w)(?:trans)?$/.test(k))))
+            return { kind: 'post', edges: new Set() };
+        if (catalogTrim || /(^|_)walls?_.*detailing(?:_|$)/i.test(canonical)) {
+            const attached = new Set();
+            for (const k of keys) {
+                const m = k.match(/^(?:attached|attach)(n|e|s|w)$/);
+                if (m)
+                    attached.add(m[1].toUpperCase());
+            }
+            const hints = new Set(orientations.map(o => o.toUpperCase()).filter(o => /^[NESW]$/.test(o)));
+            return { kind: 'trim', edges: attached.size ? attached : hints.size === 1 ? hints : structuralEdges(properties) };
+        }
+        return { kind: 'wall', edges: structuralEdges(properties) };
+    }
+    PZODT.roomWallGeometry = roomWallGeometry;
+    function roomOccluders(map, p, classify, geometryFor, memo) {
         const result = new Set(), z = map.currentLevel, valid = (x, y) => x >= 0 && y >= 0 && x < map.width && y < map.height;
         if (!valid(p.x, p.y))
             return result;
@@ -813,10 +831,11 @@ var PZODT;
         const layers = map.layers.filter(l => l.level === z), cache = new Map();
         const walls = (x, y) => { if (!valid(x, y))
             return []; const k = map.key(x, y); let rows = cache.get(k); if (!rows) {
-            rows = map.cellEntries(z, x, y, classify, layers).filter(e => e.category === 'Wall' || e.category === 'Doors & Windows').map(entry => ({ entry, edges: edgeFor(entry.name) }));
+            rows = map.cellEntries(z, x, y, classify, layers).filter(e => e.category === 'Wall' || e.category === 'Doors & Windows').map(entry => ({ entry, geometry: geometryFor(entry.name) }));
             cache.set(k, rows);
         } return rows; };
         const directions = [[1, 0, 'E', 'W'], [0, 1, 'S', 'N'], [-1, 0, 'W', 'E'], [0, -1, 'N', 'S']];
+        const blocks = (x, y, edge) => walls(x, y).some(w => w.geometry.kind === 'wall' && w.geometry.edges.has(edge));
         const visited = new Set(), queue = [p];
         visited.add(map.key(p.x, p.y));
         let enclosed = true;
@@ -824,7 +843,7 @@ var PZODT;
             const { x, y } = queue[i];
             for (const [dx, dy, side, opposite] of directions) {
                 const nx = x + dx, ny = y + dy;
-                if (walls(x, y).some(w => w.edges.has(side)) || walls(nx, ny).some(w => w.edges.has(opposite)))
+                if (blocks(x, y, side) || blocks(nx, ny, opposite))
                     continue;
                 if (!valid(nx, ny)) {
                     enclosed = false;
@@ -849,18 +868,45 @@ var PZODT;
             return result;
         }
         const inside = (x, y) => valid(x, y) && (enclosed ? visited.has(map.key(x, y)) : !!room?.rects.some(q => x >= q.x && x < q.x + q.w && y >= q.y && y < q.y + q.h));
-        const boundary = (x, y) => { for (const [dx, dy, side, opposite] of directions.slice(0, 2)) {
-            const nx = x + dx, ny = y + dy;
-            if (inside(nx, ny))
-                continue;
-            const a = walls(x, y), b = walls(nx, ny);
-            for (const w of a)
-                if (w.edges.has(side))
-                    result.add(PZODT.sceneSpriteKey(z, x, y, w.entry.entryId));
-            for (const w of b)
-                if (w.edges.has(opposite) || (!enclosed && w.edges.size === 0))
-                    result.add(PZODT.sceneSpriteKey(z, nx, ny, w.entry.entryId));
-        } };
+        const hide = (x, y, w) => result.add(PZODT.sceneSpriteKey(z, x, y, w.entry.entryId));
+        const hidePosts = (x, y) => { for (const w of walls(x, y))
+            if (w.geometry.kind === 'post')
+                hide(x, y, w); };
+        const hideSide = (x, y, edge, opposite, unknownWallFallback) => {
+            const rows = walls(x, y), front = rows.filter(w => w.geometry.kind === 'wall' && (w.geometry.edges.has(edge) || (unknownWallFallback && w.geometry.edges.size === 0)));
+            for (const w of front)
+                hide(x, y, w);
+            const competing = rows.some(w => w.geometry.kind === 'wall' && [...w.geometry.edges].some(d => d !== edge && d !== opposite));
+            let trimHidden = false;
+            for (const w of rows)
+                if (w.geometry.kind === 'trim') {
+                    const edges = w.geometry.edges;
+                    if (edges.has(edge) || (front.length > 0 && edges.has(opposite)) || (front.length > 0 && !edges.size && !competing)) {
+                        hide(x, y, w);
+                        trimHidden = true;
+                    }
+                }
+            return front.length > 0 || trimHidden;
+        };
+        const boundary = (x, y) => {
+            let frontEast = false, frontSouth = false;
+            for (const [dx, dy, side, opposite] of directions.slice(0, 2)) {
+                const nx = x + dx, ny = y + dy;
+                if (inside(nx, ny))
+                    continue;
+                const a = hideSide(x, y, side, opposite, false), b = hideSide(nx, ny, opposite, side, !enclosed);
+                if (a || b) {
+                    hidePosts(x, y);
+                    hidePosts(nx, ny);
+                    if (dx)
+                        frontEast = true;
+                    else
+                        frontSouth = true;
+                }
+            }
+            if (frontEast && frontSouth && !inside(x + 1, y + 1))
+                hidePosts(x + 1, y + 1);
+        };
         if (enclosed) {
             for (const q of queue)
                 boundary(q.x, q.y);
@@ -958,6 +1004,7 @@ var PZODT;
             this.indexedCatalog = null;
             this.byDef = new Map();
             this.alternativeCache = new Map();
+            this.roomGeometryCache = new Map();
             this.lastFurniture = null;
             this.lastTiles = null;
             for (let gi = 0; gi < this.catalog.groups.length; gi++) {
@@ -992,7 +1039,7 @@ var PZODT;
                     counts.set(name, (counts.get(name) ?? 0) + 1);
             } const best = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0]; if (best)
             return best; const group = (g?.label ?? 'Furniture').replace(/^Location\s*-\s*/i, '').replace(/\s*-\s*/g, ' · '); return `${group} #${d.index}`; }
-        invalidateSearch() { this.alternativeCache.clear(); this.furnitureRows = null; this.tileRows = null; this.lastFurniture = null; this.lastTiles = null; this.byDef.clear(); }
+        invalidateSearch() { this.alternativeCache.clear(); this.roomGeometryCache.clear(); this.furnitureRows = null; this.tileRows = null; this.lastFurniture = null; this.lastTiles = null; this.byDef.clear(); }
         appearanceAvailable(entry) { return entry.cells.length > 0 && entry.cells.every(c => !!this.assets.asset(c[2])); }
         tileLabel(name) { const label = this.tileDefs.displayName(name); if (label !== name)
             return label; const p = PZODT.parseTileName(name); return p.tilesetName.replace(/_/g, ' ').replace(/\b[a-z]/g, c => c.toUpperCase()) + ' · #' + p.tileIndex; }
@@ -1001,7 +1048,7 @@ var PZODT;
             for (const n of result)
                 this.alternativeCache.set(PZODT.canonicalSprite(n), result); return result; }
         computeRawAlternatives(name) {
-            const matches = this.matchesTile(name, false), defs = [...new Set(matches.map(m => m.def))];
+            const matches = this.matchesTile(name, false), defs = [...new Map(matches.map(m => [JSON.stringify(m.def.entries.map(e => JSON.stringify([e.orient, e.cells.map(c => [c[0], c[1], PZODT.canonicalSprite(c[2])])])).sort()), m.def])).values()];
             if (defs.length === 1 && defs[0].entries.every(e => e.cells.length === 1)) {
                 const names = defs[0].entries.filter(e => this.appearanceAvailable(e)).map(e => e.cells[0][2]);
                 return [...new Map(names.map(n => [PZODT.canonicalSprite(n), n])).values()];
@@ -1030,6 +1077,8 @@ var PZODT;
                 return [name];
             return ['N', 'E', 'S', 'W'].map(d => byFacing.get(d)).filter((v) => !!v);
         }
+        roomGeometry(name) { const key = PZODT.canonicalSprite(name), cached = this.roomGeometryCache.get(key); if (cached)
+            return cached; const matches = this.matchesTile(name, false).filter(m => m.def.layer.toLowerCase() === 'walloverlay' || m.group.label.toLowerCase().startsWith('walls - detailing')), tags = this.tileDefs.buildingCategories(name), trim = matches.length > 0 || (tags.some(c => c.startsWith('Trim - ')) && !tags.some(c => c === 'Exterior Walls' || c === 'Interior Walls')); const result = PZODT.roomWallGeometry(name, this.tileDefs.properties(name), matches.map(m => m.orient), trim); this.roomGeometryCache.set(key, result); return result; }
         availableOrientations(def) { return def.entries.filter(e => this.appearanceAvailable(e)).map(e => e.orient); }
         furnitureIndex() {
             if (this.furnitureRows && this.indexedCatalog === this.catalog)
@@ -2348,13 +2397,26 @@ var PZODT;
             }
             return true;
         }
+        pickerMatches(item) {
+            const unique = new Map();
+            for (const match of this.catalog.matchesTile(item.name, false)) {
+                const entry = this.catalog.entry(match.def, match.orient);
+                if (!entry)
+                    continue;
+                const key = JSON.stringify(entry.cells.map(([x, y, name]) => JSON.stringify([x - match.dx, y - match.dy, PZODT.canonicalSprite(name)])).sort());
+                const complete = this.matchingFootprint(match, item), available = new Set(this.catalog.availableOrientations(match.def)).size, old = unique.get(key);
+                if (!old || Number(complete) > Number(old.complete) || (complete === old.complete && available > old.available))
+                    unique.set(key, { match, complete, available });
+            }
+            return [...unique.values()].sort((a, b) => Number(b.complete) - Number(a.complete) || b.available - a.available);
+        }
         pick(p) { const items = this.candidatesAt(p); if (!items.length) {
             this.onStatus('Nothing visible to pick on this cell.');
             return;
         } if (items.length === 1) {
-            const item = items[0], matches = this.catalog.matchesTile(item.name, false), exact = matches.filter(m => this.matchingFootprint(m, item));
+            const item = items[0], matches = this.pickerMatches(item), exact = matches.filter(m => m.complete);
             if (exact.length === 1) {
-                this.applyPickFurniture(exact[0], item);
+                this.applyPickFurniture(exact[0].match, item);
                 return;
             }
             if (!matches.length) {
@@ -2563,7 +2625,7 @@ var PZODT;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
-    const APP_VERSION = '1.4.0-rc.1';
+    const APP_VERSION = '1.4.0-rc.2';
     const el = (id) => document.getElementById(id);
     const storeGet = (k) => { try {
         return localStorage.getItem(k);
@@ -2699,6 +2761,9 @@ var PZODT;
             el('rotateBtn').onclick = () => this.editor.rotateFurniture(1);
             el('undoBtn').onclick = () => this.editor.undo();
             el('redoBtn').onclick = () => this.editor.redo();
+            el('mediaResultOkBtn').onclick = () => el('mediaResultDialog').close();
+            el('mediaResultCloseBtn').onclick = () => el('mediaResultDialog').close();
+            el('mediaResultRetryBtn').onclick = () => { el('mediaResultDialog').close(); void this.chooseMediaFolder(); };
             el('newMapBtn').onclick = () => this.newMap();
             el('chooseMediaBtn').onclick = () => void this.chooseMediaFolder();
             el('mediaNoticeChooseBtn').onclick = () => void this.chooseMediaFolder();
@@ -2771,51 +2836,76 @@ var PZODT;
             d.showModal(); }
         candidateWorld(item) { const ox = Number(this.map.properties['pzodt.worldOriginX']), oy = Number(this.map.properties['pzodt.worldOriginY']); return { x: (Number.isFinite(ox) ? ox : 0) + item.x, y: (Number.isFinite(oy) ? oy : 0) + item.y }; }
         drawCandidatePreview(c, item) { const w = this.candidateWorld(item); return this.assets.drawPreview(c, item.name, w.x, w.y); }
-        showPickerChoices(items, p) { const box = el('pickerChoices'); box.replaceChildren(); el('pickerInfo').textContent = `${items.length} objects at ${p.x}, ${p.y}, Z ${this.map.currentLevel}.`; const seen = new Set(); for (const item of items) {
-            const matches = this.catalog.matchesTile(item.name, false).sort((a, b) => Number(this.editor.matchingFootprint(b, item)) - Number(this.editor.matchingFootprint(a, item)));
-            for (const match of matches) {
-                const key = `${match.groupIndex}:${match.furnitureIndex}:${match.orient}:${item.targetId}`;
-                if (seen.has(key))
-                    continue;
-                seen.add(key);
+        showPickerChoices(items, p) {
+            const box = el('pickerChoices'), dialog = el('pickerDialog');
+            box.replaceChildren();
+            el('pickerInfo').textContent = `${items.length} stacked sprite${items.length === 1 ? '' : 's'} at ${p.x}, ${p.y}, Z ${this.map.currentLevel}.`;
+            for (const item of items) {
                 const group = document.createElement('div');
                 group.className = 'pickerGroup';
-                const parent = document.createElement('button');
-                parent.type = 'button';
-                parent.className = 'pickerChoice pickerFurnitureChoice';
-                const pc = document.createElement('canvas');
-                pc.width = 68;
-                pc.height = 64;
-                const pt = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small');
-                title.textContent = this.catalog.displayName(match.def, match.group);
-                meta.textContent = `Furniture object · appearance ${Math.max(0, match.def.entries.findIndex(e => e.orient === match.orient)) + 1} · ${this.catalog.entry(match.def, match.orient)?.cells.length ?? 0} tile(s) · ${this.editor.matchingFootprint(match, item) ? 'complete match' : 'catalog suggestion'}`;
-                pt.append(title, meta);
-                parent.append(pc, pt);
-                const entry = this.catalog.entry(match.def, match.orient);
-                parent.disabled = !entry || !this.catalog.appearanceAvailable(entry);
-                if (parent.disabled)
-                    meta.textContent += ' · missing tiles';
-                parent.onclick = () => { this.selectedFurnitureHit = this.furnitureHitFromMatch(match); this.editor.applyPickFurniture(match, item); el('pickerDialog').close(); };
-                group.appendChild(parent);
-                this.drawFurniture(pc, match.def, match.orient).catch(() => { });
-                box.appendChild(group);
+                const matches = this.editor.pickerMatches(item), complete = matches.filter(m => m.complete), suggestions = matches.filter(m => !m.complete);
+                const raw = (compact = false) => {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.onclick = () => { this.editor.applyPickCandidate(item); dialog.close(); };
+                    if (compact) {
+                        b.className = 'pickerRawAction';
+                        b.textContent = 'Pick individual tile';
+                        b.title = item.name;
+                        return b;
+                    }
+                    b.className = 'pickerChoice';
+                    const cv = document.createElement('canvas');
+                    cv.width = 68;
+                    cv.height = 64;
+                    const label = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small');
+                    title.textContent = this.catalog.tileLabel(item.name);
+                    meta.textContent = `${item.name} · ${item.sourceLabel} · ${item.category}`;
+                    label.append(title, meta);
+                    b.append(cv, label);
+                    void this.drawCandidatePreview(cv, item).catch(() => { });
+                    return b;
+                };
+                const objectChoice = (row) => {
+                    const { match, complete: matched } = row, entry = this.catalog.entry(match.def, match.orient), b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = 'pickerChoice pickerFurnitureChoice';
+                    const cv = document.createElement('canvas');
+                    cv.width = 68;
+                    cv.height = 64;
+                    const label = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small');
+                    title.textContent = this.catalog.displayName(match.def, match.group);
+                    meta.textContent = `Appearance ${Math.max(0, match.def.entries.findIndex(e => e.orient === match.orient)) + 1} · ${entry?.cells.length ?? 0} tile(s) · ${matched ? item.sourceLabel : 'Catalog suggestion'}`;
+                    b.disabled = !entry || !this.catalog.appearanceAvailable(entry);
+                    if (b.disabled)
+                        meta.textContent += ' · missing tiles';
+                    label.append(title, meta);
+                    b.append(cv, label);
+                    b.onclick = () => { this.selectedFurnitureHit = this.furnitureHitFromMatch(match); this.editor.applyPickFurniture(match, item); dialog.close(); };
+                    void this.drawFurniture(cv, match.def, match.orient).catch(() => { });
+                    return b;
+                };
+                if (complete.length) {
+                    for (const match of complete)
+                        group.append(objectChoice(match));
+                    group.append(raw(true));
+                }
+                else
+                    group.append(raw());
+                if (suggestions.length) {
+                    const details = document.createElement('details'), summary = document.createElement('summary');
+                    details.className = 'pickerSuggestions';
+                    summary.textContent = `Catalog suggestion${suggestions.length === 1 ? '' : 's'} (${suggestions.length})`;
+                    details.append(summary);
+                    for (const match of suggestions)
+                        details.append(objectChoice(match));
+                    group.append(details);
+                }
+                box.append(group);
             }
-            const b = document.createElement('button');
-            b.type = 'button';
-            b.className = 'pickerChoice';
-            const cv = document.createElement('canvas');
-            cv.width = 68;
-            cv.height = 64;
-            const text = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small');
-            title.textContent = this.catalog.tileLabel(item.name);
-            meta.textContent = `${item.name} · ${item.sourceLabel} · ${item.category}`;
-            text.append(title, meta);
-            b.append(cv, text);
-            b.onclick = () => { this.editor.applyPickCandidate(item); el('pickerDialog').close(); };
-            box.appendChild(b);
-            this.drawCandidatePreview(cv, item).catch(() => { });
-        } const d = el('pickerDialog'); if (!d.open)
-            d.showModal(); }
+            if (!dialog.open)
+                dialog.showModal();
+        }
         debugPayload(c) { const name = c.name, parsed = PZODT.parseTileName(name), world = this.candidateWorld(c), classification = this.tileDefs.classifyDetailed(name, this.catalog.furnitureTiles, this.catalog.viewCategoryOverride(name)), catalogOverride = this.catalog.viewCategoryOverride(name), matches = this.catalog.matchesTile(name, false), asset = this.assets.resolveAsset(name, world.x, world.y) ?? this.assets.asset(name); return { tile: { name, displayName: this.tileDefs.displayName(name), tilesetName: parsed.tilesetName, tileIndex: parsed.tileIndex }, pickedFrom: { sourceLabel: c.sourceLabel, targetId: c.targetId, local: { x: c.x, y: c.y, z: c.z }, world: { x: world.x, y: world.y, z: c.z }, stackIndex: c.stackIndex ?? null, sourcePlacementHeight: c.placementHeight ?? 0, newPlacementHeight: this.editor.placementHeight }, viewFilter: { category: classification.category, ruleSource: classification.source, rule: classification.rule, catalogOverride, buildingTileCategories: this.tileDefs.buildingCategories(name) }, surface: this.tileDefs.surfaceInfo(name), asset: asset ? { ...asset } : null, properties: this.tileDefs.properties(name), furnitureMatches: matches.map(m => ({ group: m.group.label, groupIndex: m.groupIndex, furnitureIndex: m.furnitureIndex, definitionIndex: m.def.index, layer: m.def.layer, orientation: m.orient, selectedEntryCells: this.catalog.entry(m.def, m.orient)?.cells ?? [], allEntries: m.def.entries.map(e => ({ orientation: e.orient, cells: e.cells })) })) }; }
         showDebugChoices(items, p) { const box = el('debugChoices'); box.replaceChildren(); el('debugPickerInfo').textContent = `Choose an object to inspect at ${p.x}, ${p.y}, Z ${this.map.currentLevel}. Filtered objects are included.`; for (const item of items) {
             const b = document.createElement('button');
@@ -2856,7 +2946,7 @@ var PZODT;
             d.showModal(); }
         updateDynamicWallsAt(p) { const active = this.dynamicWallToggle.checked && (this.editor.tool === 'pencil' || this.editor.tool === 'furniture'), hoverKey = active && p ? `${this.map.currentLevel}:${p.x}:${p.y}` : 'off'; if (hoverKey === this.dynamicHoverKey)
             return; this.dynamicHoverKey = hoverKey; if (this.roomMaskCache.size > 12000)
-            this.roomMaskCache.clear(); const cells = active && p ? PZODT.roomOccluders(this.map, p, n => this.classify(n), n => PZODT.structuralEdges(this.tileDefs.properties(n)), this.roomMaskCache) : new Set(), key = [...cells].sort().join('|'); if (key === this.dynamicWallRoomKey)
+            this.roomMaskCache.clear(); const cells = active && p ? PZODT.roomOccluders(this.map, p, n => this.classify(n), n => this.catalog.roomGeometry(n), this.roomMaskCache) : new Set(), key = [...cells].sort().join('|'); if (key === this.dynamicWallRoomKey)
             return; this.dynamicWallRoomKey = key; this.renderer.setDynamicWallCells(cells); }
         showEraseChoices(items, p) { this.pendingEraseCandidates = items; const box = el('eraseChoices'); box.replaceChildren(); el('eraseInfo').textContent = `Choose one or more objects to erase at ${p.x}, ${p.y}, Z ${this.map.currentLevel}.`; const confirm = el('eraseSelectedBtn'); confirm.disabled = true; items.forEach((item, i) => { const row = document.createElement('label'); row.className = 'eraseChoice'; const check = document.createElement('input'); check.type = 'checkbox'; check.value = String(i); check.onchange = () => { confirm.disabled = !box.querySelector('input[type=checkbox]:checked'); }; const cv = document.createElement('canvas'); cv.width = 68; cv.height = 64; const text = document.createElement('span'), title = document.createElement('b'), meta = document.createElement('small'); const match = this.catalog.matchesTile(item.name, false)[0]; title.textContent = match ? this.catalog.displayName(match.def, match.group) : item.name; meta.textContent = match ? `${item.name} · ${item.sourceLabel} · ${item.category}` : `${item.sourceLabel} · ${item.category}`; text.append(title, meta); row.append(check, cv, text); box.appendChild(row); this.drawCandidatePreview(cv, item).catch(() => { }); }); const d = el('eraseDialog'); if (!d.open)
             d.showModal(); }
@@ -2902,8 +2992,11 @@ var PZODT;
         }
         newMap() { if ((this.map.layers.some(l => l.cells.size) || [...this.map.baseStacks.values()].some(m => m.size)) && !confirm('Start a new map? Unsaved edits will be lost.'))
             return; this.map = new PZODT.PZMapModel(64, 64); this.history = new PZODT.History(); this.editor.history = this.history; this.renderer.mapReplaced(); this.dynamicHoverKey = this.dynamicWallRoomKey = ''; this.roomMaskCache.clear(); this.refreshAll(); this.renderer.center(); }
-        updateRememberedFolderUi() { el('reconnectMediaBtn').classList.toggle('hidden', !this.rememberedFolder || !!this.mediaReadySignature || this.mediaBusy); el('forgetMediaBtn').disabled = !this.rememberedFolder || this.mediaBusy; }
-        mediaFailure(message) { this.updateMediaUi(this.mediaReadySignature ? 'ready' : 'error', message); this.setStatus(message); }
+        updateRememberedFolderUi() { el('reconnectMediaBtn').classList.toggle('hidden', !this.rememberedFolder || !!this.mediaReadySignature || this.mediaBusy); el('forgetMediaBtn').disabled = !this.rememberedFolder || this.mediaBusy; el('mediaResultRetryBtn').disabled = this.mediaBusy; }
+        showMediaResult(state, message) { const d = el('mediaResultDialog'); d.dataset.result = state; el('mediaResultTitle').textContent = state === 'success' ? 'Media loaded successfully' : state === 'partial' ? 'Media partially loaded' : 'Media loading failed'; el('mediaResultMessage').textContent = message; const retry = el('mediaResultRetryBtn'); retry.classList.toggle('hidden', state === 'success'); retry.disabled = this.mediaBusy; if (!d.open)
+            d.showModal(); }
+        mediaFailure(message, notify = true) { const previous = !!this.mediaReadySignature; this.updateMediaUi(previous ? 'ready' : 'error', message); this.setStatus(message); if (notify)
+            this.showMediaResult('error', message + (previous ? '\nYour previously loaded media is still available.' : '')); }
         async restoreMediaFolder() { if (!PZODT.LocalMediaFolder.supported())
             return; try {
             const folder = await PZODT.LocalMediaFolder.remembered();
@@ -2917,7 +3010,7 @@ var PZODT;
             if (permission === 'granted')
                 await this.useLocalFolder(folder, false);
             else
-                this.mediaFailure('Saved media folder found. Reconnect to grant local access, or choose a different folder.');
+                this.mediaFailure('Saved media folder found. Reconnect to grant local access, or choose a different folder.', false);
         }
         catch (err) {
             console.warn('Saved media folder unavailable', err);
@@ -2980,8 +3073,11 @@ var PZODT;
         catch (err) {
             this.setStatus('Unable to forget the saved folder. Clear this site’s browser data to remove it.');
         } }
-        async mediaSelected(e) { const inp = e.target, files = Array.from(inp.files ?? []); inp.value = ''; if (!files.length || this.mediaBusy)
-            return; this.mediaBusy = true; this.updateRememberedFolderUi(); try {
+        async mediaSelected(e) { const inp = e.target, files = Array.from(inp.files ?? []); inp.value = ''; if (this.mediaBusy)
+            return; if (!files.length) {
+            this.mediaFailure('The selected folder is empty. Select the Project Zomboid media folder.');
+            return;
+        } this.mediaBusy = true; this.updateRememberedFolderUi(); try {
             if (await this.loadMediaSelection(files) && this.rememberedFolder) {
                 try {
                     await PZODT.LocalMediaFolder.remember(null);
@@ -2992,6 +3088,9 @@ var PZODT;
                 }
             }
         }
+        catch (err) {
+            this.mediaFailure('Unable to read the media folder: ' + String(err.message || err));
+        }
         finally {
             this.mediaBusy = false;
             this.updateRememberedFolderUi();
@@ -3001,6 +3100,9 @@ var PZODT;
             return false;
         } const relevant = files.filter(f => /\.(png|pack|tiles|lotheader|lotpack)$/i.test(f.name) || /^worldmap\.xml$/i.test(f.name)); if (!relevant.some(f => /\.(png|pack)$/i.test(f.name))) {
             this.mediaFailure('No texture files found. Select the Project Zomboid media folder, not its maps subfolder.');
+            return false;
+        } if (!relevant.some(f => /\.(pack|tiles|lotheader|lotpack)$/i.test(f.name) || /(^|[\\/])textures([\\/]|$)/i.test(f.webkitRelativePath || f.name))) {
+            this.mediaFailure('No Project Zomboid texture packs, tile definitions or textures folder was found. Select steamapps/common/ProjectZomboid/media.');
             return false;
         } if (relevant.reduce((sum, f) => sum + f.size, 0) > PZODT.MAX_MEDIA_BYTES) {
             this.mediaFailure('The selected media folder exceeds the browser safety limit.');
@@ -3035,6 +3137,7 @@ var PZODT;
             const msg = `Media ready: ${this.assets.assets.size.toLocaleString()} sprites · ${this.tileDefs.props.size.toLocaleString()} tile definitions${list.length ? ` · ${list.length} map dataset(s)` : ' · no map dataset found'}.`;
             this.updateMediaUi('ready');
             this.setStatus(msg + (list.length ? '' : ' Choose the full media folder to enable Load World Location.'));
+            this.showMediaResult(list.length ? 'success' : 'partial', msg + (list.length ? '\nSelect Load World Location to start designing.' : '\nYou can place tiles, but world locations cannot be loaded. Select the full Project Zomboid media folder containing maps and textures.'));
             return true;
         }
         catch (err) {

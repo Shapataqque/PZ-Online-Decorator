@@ -49,17 +49,18 @@ namespace PZODT {
     private indexedCatalog:FurnitureCatalog|null=null;
     private byDef=new Map<FurnitureDef,FurnitureHit>();
     private alternativeCache=new Map<string,string[]>();
+    private roomGeometryCache=new Map<string,RoomWallGeometry>();
     private lastFurniture:{key:string;hits:FurnitureHit[]}|null=null;
     private lastTiles:{key:string;hits:TileCatalogHit[]}|null=null;
     constructor(public assets:AssetProvider,public tileDefs:TileDefDatabase){for(let gi=0;gi<this.catalog.groups.length;gi++){const g=this.catalog.groups[gi];for(let fi=0;fi<g.furniture.length;fi++){const d=g.furniture[fi];for(const e of d.entries)for(const cell of e.cells){const name=cell[2],p=parseTileName(name),canonical=`${p.tilesetName.toLowerCase()}_${p.tileIndex}`;this.furnitureTiles.add(name.toLowerCase());this.furnitureTiles.add(canonical);const match={group:g,def:d,groupIndex:gi,furnitureIndex:fi,orient:e.orient,dx:cell[0],dy:cell[1],tileName:name};const a=this.tileMatches.get(name)??[];a.push(match);this.tileMatches.set(name,a);const k=`${p.tilesetName.toLowerCase()}:${p.tileIndex}`,b=this.tileMatchesByKey.get(k)??[];b.push(match);this.tileMatchesByKey.set(k,b);}}}}
     categories():string[]{return this.catalog.groups.map(g=>g.label).filter((v,i,a)=>a.indexOf(v)===i).sort();}
     displayName(d:FurnitureDef,g:FurnitureGroup|null):string{const counts=new Map<string,number>(),seen=new Set<string>();for(const e of d.entries)for(const c of e.cells){const tile=c[2];if(seen.has(tile))continue;seen.add(tile);const name=this.tileDefs.displayName(tile);if(name&&name!==tile)counts.set(name,(counts.get(name)??0)+1);}const best=[...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))[0]?.[0];if(best)return best;const group=(g?.label??'Furniture').replace(/^Location\s*-\s*/i,'').replace(/\s*-\s*/g,' · ');return `${group} #${d.index}`;}
-    invalidateSearch():void{this.alternativeCache.clear();this.furnitureRows=null;this.tileRows=null;this.lastFurniture=null;this.lastTiles=null;this.byDef.clear();}
+    invalidateSearch():void{this.alternativeCache.clear();this.roomGeometryCache.clear();this.furnitureRows=null;this.tileRows=null;this.lastFurniture=null;this.lastTiles=null;this.byDef.clear();}
     appearanceAvailable(entry:FurnitureEntry):boolean{return entry.cells.length>0&&entry.cells.every(c=>!!this.assets.asset(c[2]));}
     tileLabel(name:string):string{const label=this.tileDefs.displayName(name);if(label!==name)return label;const p=parseTileName(name);return p.tilesetName.replace(/_/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase())+' · #'+p.tileIndex;}
     rawAlternatives(name:string):string[]{const key=canonicalSprite(name),cached=this.alternativeCache.get(key);if(cached)return cached;const result=this.computeRawAlternatives(name);this.alternativeCache.set(key,result);if(result.length>1)for(const n of result)this.alternativeCache.set(canonicalSprite(n),result);return result;}
     private computeRawAlternatives(name:string):string[]{
-      const matches=this.matchesTile(name,false),defs=[...new Set(matches.map(m=>m.def))];
+      const matches=this.matchesTile(name,false),defs=[...new Map(matches.map(m=>[JSON.stringify(m.def.entries.map(e=>JSON.stringify([e.orient,e.cells.map(c=>[c[0],c[1],canonicalSprite(c[2])])])).sort()),m.def])).values()];
       if(defs.length===1&&defs[0].entries.every(e=>e.cells.length===1)){
         const names=defs[0].entries.filter(e=>this.appearanceAvailable(e)).map(e=>e.cells[0][2]);
         return [...new Map(names.map(n=>[canonicalSprite(n),n])).values()];
@@ -71,6 +72,7 @@ namespace PZODT {
       for(const asset of this.assets.catalogAssets()){if(asset.tilesetName.toLowerCase()!==set)continue;const m=meta(asset.name);if(!m||m.key!==source.key)continue;if(byFacing.has(m.facing)&&canonicalSprite(byFacing.get(m.facing)!)!==canonicalSprite(asset.name))return [name];byFacing.set(m.facing,asset.name);}
       if(!byFacing.has(source.facing))return [name];return ['N','E','S','W'].map(d=>byFacing.get(d)).filter((v):v is string=>!!v);
     }
+    roomGeometry(name:string):RoomWallGeometry{const key=canonicalSprite(name),cached=this.roomGeometryCache.get(key);if(cached)return cached;const matches=this.matchesTile(name,false).filter(m=>m.def.layer.toLowerCase()==='walloverlay'||m.group.label.toLowerCase().startsWith('walls - detailing')),tags=this.tileDefs.buildingCategories(name),trim=matches.length>0||(tags.some(c=>c.startsWith('Trim - '))&&!tags.some(c=>c==='Exterior Walls'||c==='Interior Walls'));const result=roomWallGeometry(name,this.tileDefs.properties(name),matches.map(m=>m.orient),trim);this.roomGeometryCache.set(key,result);return result;}
     availableOrientations(def:FurnitureDef):string[]{return def.entries.filter(e=>this.appearanceAvailable(e)).map(e=>e.orient);}
     private furnitureIndex():SearchRecord<FurnitureHit>[]{
       if(this.furnitureRows&&this.indexedCatalog===this.catalog)return this.furnitureRows;

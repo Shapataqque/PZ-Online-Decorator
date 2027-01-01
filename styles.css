@@ -165,3 +165,19 @@ body.lightMode .tilecard .tilemeta{color:#60717d}
 /* Per-cell draw order */
 .stackRow{display:grid;grid-template-columns:52px minmax(0,1fr) auto auto;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)}
 .stackRow span{min-width:0;overflow-wrap:anywhere}.stackRow b,.stackRow small{display:block}.stackRow small{opacity:.75}.stackRow button{min-width:34px}
+
+/* Media result and compact Picker alternatives */
+.mediaResultDialog{width:min(480px,92vw)}
+.mediaResultDialog #mediaResultTitle{color:#89d4ae}
+.mediaResultDialog[data-result="error"] #mediaResultTitle{color:#ffaaaa}
+.mediaResultDialog[data-result="partial"] #mediaResultTitle{color:#f4ce84}
+body.lightMode .mediaResultDialog[data-result="success"] #mediaResultTitle{color:#176a45}
+body.lightMode .mediaResultDialog[data-result="error"] #mediaResultTitle{color:#a12626}
+body.lightMode .mediaResultDialog[data-result="partial"] #mediaResultTitle{color:#805000}
+#mediaResultMessage{white-space:pre-line;margin:0;overflow-wrap:anywhere;line-height:1.55}
+.mediaResultDialog .dialogActions{gap:8px;flex-wrap:wrap}
+.pickerRawAction{align-self:flex-end;font-size:11px;padding:4px 8px}
+.pickerSuggestions{font-size:11px;color:#8fa1ad}
+.pickerSuggestions summary{cursor:pointer;padding:5px 3px}
+.pickerSuggestions .pickerChoice{margin-top:4px}
+body.lightMode .pickerSuggestions{color:#60717d}

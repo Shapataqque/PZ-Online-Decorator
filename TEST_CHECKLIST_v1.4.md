@@ -1,9 +1,19 @@
-# v1.4.0-rc.1 — Kullanıcı kabul testi
+# v1.4.0-rc.2 — Kullanıcı kabul testi
 **Dev:** https://dev.pz-online-decoration-tool.pages.dev/  
-**Durum:** Üretime alınmadan önce gerçek oyun medyasıyla doğrulanacak test sürümü. Sağ üstte 1.4.0-rc.1 görünmeli. Özellikle eski JSON dosyalarının bir kopyasını sakla. v1.5'in sunucudan otomatik medya yüklemesi bu sürümde yok.
+**Durum:** Üretime alınmadan önce gerçek oyun medyasıyla doğrulanacak test sürümü. Sağ üstte 1.4.0-rc.2 görünmeli. Özellikle eski JSON dosyalarının bir kopyasını sakla. v1.5'in sunucudan otomatik medya yüklemesi bu sürümde yok.
 
 İşaretleme: [x] başarılı, başarısızsa tarayıcı/sürüm, PZ sürümü, konum/koordinat, Z, sprite adı ve tekrar adımlarını kaydet. Debug (6) ile sprite verisini kopyalayabilirsin. Issue'ya gerçek oyun dosyası veya kişisel klasör yolu ekleme.
 
+## RC.2 — 1 Ocak 2027 kullanıcı geri bildirimi (öncelikli)
+- [ ] Doğru media klasörünü yükle: Media loaded successfully penceresi ve OK; Load World Location aktif.
+- [ ] Oyun medyası olmayan bir klasörü seç: Media loading failed penceresi, hata açıklaması ve Choose another folder seçeneği. İndeksleme hatası da ayrı hata penceresi vermeli.
+- [ ] Geçerli texture-only klasör: Media partially loaded penceresi, dünya yükleme kapalı. İptal edilen dosya seçimi hata sayılmamalı.
+- [ ] Picker ile Map of USA ve Office Desk seç. Aynı tam nesne yalnız bir kez, tek tile seçimi küçük Pick individual tile düğmesi olarak görünmeli. Eksik nesne önerileri açılır bölümde olmalı.
+- [ ] İçe aktarılan odada walls_interior_detailing_01_49 (ve karşı yönündeki trim) ön duvarla beraber gizleniyor; arka/perpendicular trim kalıyor.
+- [ ] Oluşturduğun odada walls_exterior_house_02_67 ön köşe sütunu gizleniyor; arka köşe ve odadan çıkınca sütun görünür.
+- [ ] Duvar çizgi ve köşe düzeltmelerini hem imported hem elle yerleştirilen odalarda kontrol et. Trim ve ince sütun tek başına odanın geometrisini kapatmamalı.
+- [ ] Building yalnız yapısal tile'ları içeriyor; Tiles aynı varlık kütüphanesinin tüm sprite'larını gösteriyor.
+ 
 ## 1 — Media & dünya importu (kritik)
 - [ ] Yeni sekmede, ilk ziyarette Getting Started ve Windows/macOS yönergeleri doğru çalışıyor.
 - [ ] Doğru `media` klasörünü seç. İndeksleme ilerliyor, sprite sayısı geliyor, Load World Location aktif oluyor.

@@ -17,12 +17,12 @@
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="Project Zomboid Base Planner &amp; Decoration Tool">
   <meta name="twitter:description" content="PZ Decorator is a free, open-source browser-based tool for planning and decorating Project Zomboid bases. Import real buildings from your game files, rearrange furniture, edit floors and walls, and save your designs without launching the game.">
-  <link rel="stylesheet" href="styles.css?v=20261230-rc1">
+  <link rel="stylesheet" href="styles.css?v=20270101-rc2">
 </head>
 <body class="mediaNeeded">
 <div data-nosnippet>
 <header class="topbar">
-  <div class="brand"><b>PZ Online Decoration Tool</b><button id="versionHistoryBtn" class="versionButton" type="button">1.4.0-rc.1</button></div>
+  <div class="brand"><b>PZ Online Decoration Tool</b><button id="versionHistoryBtn" class="versionButton" type="button">1.4.0-rc.2</button></div>
   <button id="newMapBtn">New</button>
   <button id="chooseMediaBtn" class="primary">Choose Media Folder…</button>
   <button id="loadLocationBtn" disabled>Load World Location</button>
@@ -61,7 +61,7 @@
 <main class="layout" data-nosnippet>
   <aside class="left panel" id="leftPanel">
     <div class="panelHeader"><span>Assets</span><button id="collapseLeftBtn" class="panelToggle">&lt;&lt;</button></div>
-    <div class="tabs"><button class="tab active" id="furnitureTabButton" data-tab="furniture">Furniture</button><button class="tab" data-tab="building">Building</button><button class="tab" data-tab="tiles">Tiles</button></div>
+    <div class="tabs"><button class="tab active" id="furnitureTabButton" data-tab="furniture">Furniture</button><button class="tab" data-tab="building" title="Structural tiles only: walls, doors, windows, floors, stairs, roofs and ceilings.">Building</button><button class="tab" data-tab="tiles" title="All indexed individual sprites, including structural tiles.">Tiles</button></div>
     <section id="tilesTab" class="tabbody">
       <input id="tileSearch" class="search" placeholder="Search tile name, category, metadata…" aria-label="Search tiles" autocomplete="off">
       <select id="tileCategory" aria-label="Tile category"><option value="">All categories</option></select>
@@ -115,9 +115,9 @@
   <div class="dialogBody versionHistory">
 
     <section>
-      <h4>1.4.0-rc.1</h4>
-      <small>30 December 2026 · Test release</small>
-      <ul><li>Persistent asset search controls and corrected furniture availability results.</li><li>Local media reconnection on supported browsers and clearer media validation.</li><li>Building catalog with structural categories, indexed search, pagination and lazy previews.</li><li>Complete furniture appearances and safer multi-tile placement.</li><li>Improved Picker and verified alternate appearances.</li><li>Draw order tool, height-aware placement and persistent per-cell ordering.</li><li>Directional Dynamic Room Filter for imported and enclosed edited rooms.</li></ul>
+      <h4>1.4.0-rc.2</h4>
+      <small>1 January 2027 · Test release</small>
+      <ul><li>Persistent asset search controls and corrected furniture availability results.</li><li>Local media reconnection on supported browsers and clearer media validation.</li><li>Building catalog with structural categories, indexed search, pagination and lazy previews.</li><li>Complete furniture appearances and safer multi-tile placement.</li><li>Improved Picker and verified alternate appearances.</li><li>Draw order tool, height-aware placement and persistent per-cell ordering.</li><li>Directional Dynamic Room Filter for imported and enclosed edited rooms.</li><li>Media load result dialog, deduplicated Picker objects and improved wall trim and corner occlusion.</li></ul>
     </section>
     <section>
       <h4>1.3.0</h4>
@@ -237,6 +237,11 @@
   </form>
 </dialog>
 
+<dialog id="mediaResultDialog" class="dialog mediaResultDialog" aria-labelledby="mediaResultTitle" aria-describedby="mediaResultMessage">
+  <div class="dialogTitle"><div><b id="mediaResultTitle">Media loading result</b></div><button id="mediaResultCloseBtn" type="button" aria-label="Close">×</button></div>
+  <div class="dialogBody"><p id="mediaResultMessage" role="status"></p></div>
+  <div class="dialogActions"><button id="mediaResultRetryBtn" type="button" class="hidden">Choose another folder…</button><button id="mediaResultOkBtn" type="button" class="primary" autofocus>OK</button></div>
+</dialog>
 <dialog id="loadDialog" class="dialog importDialog">
   <form method="dialog">
     <div class="dialogTitle"><div><b>Load World Location</b><small>Load an existing building, area, or map cell from the indexed media folder.</small></div><button id="loadCancelBtn" type="button">×</button></div>
@@ -341,6 +346,6 @@
 <input id="mediaInput" type="file" webkitdirectory multiple hidden>
 <input id="jsonInput" type="file" accept=".json,application/json" hidden>
 <script src="config/release-config.js"></script>
-<script src="dist/app.js?v=20261230-rc1"></script>
+<script src="dist/app.js?v=20270101-rc2"></script>
 </body>
 </html>

@@ -116,7 +116,19 @@ namespace PZODT {
       const required=new Map<string,{x:number;y:number;name:string;count:number}>();for(const [dx,dy,name] of entry.cells){const x=c.x-match.dx+dx,y=c.y-match.dy+dy;if(x<0||y<0||x>=m.width||y>=m.height)return false;const n=canonicalSprite(name),key=`${x}:${y}:${n}`,old=required.get(key);if(old)old.count++;else required.set(key,{x,y,name:n,count:1});}
       for(const r of required.values()){const entries=m.cellEntries(c.z,r.x,r.y,this.classifier);const count=entries.filter(e=>canonicalSprite(e.name)===r.name&&(c.targetId==='base'?e.targetId==='base':e.targetId!=='base'&&e.placementHeight===(c.placementHeight??0))).length;if(count<r.count)return false;}return true;
     }
-    private pick(p:{x:number;y:number}){const items=this.candidatesAt(p);if(!items.length){this.onStatus('Nothing visible to pick on this cell.');return;}if(items.length===1){const item=items[0],matches=this.catalog.matchesTile(item.name,false),exact=matches.filter(m=>this.matchingFootprint(m,item));if(exact.length===1){this.applyPickFurniture(exact[0],item);return;}if(!matches.length){this.applyPickCandidate(item);return;}}this.onPickCandidates(items,p);}
+    /** A catalog may list the same object in several categories. The clicked appearance's
+     * relative footprint, not its catalog index or display label, identifies a visual choice. */
+    pickerMatches(item:PickCandidate):Array<{match:FurnitureTileMatch;complete:boolean}>{
+      const unique=new Map<string,{match:FurnitureTileMatch;complete:boolean;available:number}>();
+      for(const match of this.catalog.matchesTile(item.name,false)){
+        const entry=this.catalog.entry(match.def,match.orient);if(!entry)continue;
+        const key=JSON.stringify(entry.cells.map(([x,y,name])=>JSON.stringify([x-match.dx,y-match.dy,canonicalSprite(name)])).sort());
+        const complete=this.matchingFootprint(match,item),available=new Set(this.catalog.availableOrientations(match.def)).size,old=unique.get(key);
+        if(!old||Number(complete)>Number(old.complete)||(complete===old.complete&&available>old.available))unique.set(key,{match,complete,available});
+      }
+      return [...unique.values()].sort((a,b)=>Number(b.complete)-Number(a.complete)||b.available-a.available);
+    }
+    private pick(p:{x:number;y:number}){const items=this.candidatesAt(p);if(!items.length){this.onStatus('Nothing visible to pick on this cell.');return;}if(items.length===1){const item=items[0],matches=this.pickerMatches(item),exact=matches.filter(m=>m.complete);if(exact.length===1){this.applyPickFurniture(exact[0].match,item);return;}if(!matches.length){this.applyPickCandidate(item);return;}}this.onPickCandidates(items,p);}
     reorderCell(p:{x:number;y:number},entryId:string|null,direction=0){const m=this.map(),z=m.currentLevel,before=m.getStackOrder(z,p.x,p.y),entries=m.cellEntries(z,p.x,p.y,this.classifier),ids=entries.map(e=>e.entryId);let after:string[]|null=null;if(entryId!==null){const i=ids.indexOf(entryId),j=i+direction;if(i<0||j<0||j>=ids.length)return;[ids[i],ids[j]]=[ids[j],ids[i]];after=ids;}if(JSON.stringify(before)===JSON.stringify(after))return;m.setStackOrder(z,p.x,p.y,after);this.history.push([{kind:'order',z,x:p.x,y:p.y,before,after}]);this.renderer.invalidateCell(z,p.x,p.y);this.renderer.request();this.onChanged();}
     private debug(p:{x:number;y:number}){const items=this.candidatesAt(p,true);if(!items.length){this.onStatus('Nothing to debug on this cell.');return;}this.onDebugCandidates(items,p);}
     private requestErase(p:{x:number;y:number}){const items=this.candidatesAt(p);if(!items.length){this.onStatus('Nothing visible to erase on this cell.');return;}this.onEraseCandidates(items,p);}

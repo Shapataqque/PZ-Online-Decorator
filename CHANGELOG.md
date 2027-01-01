@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0-rc.2 — 1 January 2027 (dev acceptance fixes)
+
+- Show a modal after media indexing: success, texture-only partial result, or failure with an actionable message. Unrelated folders are rejected before replacing loaded media.
+- Deduplicate Picker catalog aliases by actual clicked sprite footprint. Keep individual tile selection as a compact secondary action and incomplete catalog suggestions collapsed.
+- Hide front-facing wall trim using catalog orientation and wall-edge information; distinguish non-blocking corner posts from physical walls and include the outer front corner. Regression cases: walls_interior_detailing_01_49 and walls_exterior_house_02_67.
+- Clarify Building (structural subset) versus Tiles (all sprites) via tab tooltips.
+- Add media result dialog, Picker alias and reported room-filter regression tests. No v1.5 work or production release.
+
 ## 1.4.0-rc.1 — 30 December 2026 (dev acceptance candidate)
 
 - Keep asset search and filters visible while scrolling.
