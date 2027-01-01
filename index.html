@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="robots" content="noindex, nofollow">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src https://tally.so; media-src 'none'; worker-src 'none';">
@@ -17,14 +18,15 @@
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="Project Zomboid Base Planner &amp; Decoration Tool">
   <meta name="twitter:description" content="PZ Decorator is a free, open-source browser-based tool for planning and decorating Project Zomboid bases. Import real buildings from your game files, rearrange furniture, edit floors and walls, and save your designs without launching the game.">
-  <link rel="stylesheet" href="styles.css?v=20270101-v140">
+  <link rel="stylesheet" href="styles.css?v=20270101-v150-dev1">
 </head>
 <body class="mediaNeeded">
 <div data-nosnippet>
 <header class="topbar">
-  <div class="brand"><b>PZ Online Decoration Tool</b><button id="versionHistoryBtn" class="versionButton" type="button">1.4.0</button></div>
+  <div class="brand"><b>PZ Online Decoration Tool</b><button id="versionHistoryBtn" class="versionButton" type="button">1.5.0-dev.1</button></div>
   <button id="newMapBtn">New</button>
   <button id="chooseMediaBtn" class="primary">Choose Media Folder…</button>
+  <button id="useHostedMediaBtn" class="hidden" type="button">Use Online Media</button>
   <button id="loadLocationBtn" disabled>Load World Location</button>
   <span class="sep"></span>
   <button id="openJsonBtn">Open .json file</button>
@@ -52,6 +54,7 @@
   <button data-tool="picker">4 Picker</button>
   <button data-tool="pan">5 Pan</button>
   <button data-tool="stack" title="Reorder sprites on a grid square">7 Draw order</button>
+  <button data-tool="debug">6 Debug</button>
   <span class="sep"></span>
   <button id="rotateBtn">R Rotate object</button>
   <span id="selectionLabel">No tile selected</span>
@@ -112,6 +115,7 @@
   </div>
 
   <div class="dialogBody versionHistory">
+    <section><h4>1.5.0-dev.1</h4><small>In development</small><ul><li>Versioned online media and lazy texture/map access; local media remains available while hosted game data is prepared.</li></ul></section>
 
     <section>
       <h4>1.4.0</h4>
@@ -171,6 +175,10 @@
         <label>Quality<select id="graphicsQuality"><option value="low">Low — lower render and sprite texture resolution</option><option value="medium">Medium — balanced</option><option value="high">High — full resolution</option></select></label>
         <div class="hint">Low reduces canvas and GPU sprite-texture resolution for better performance on large imported buildings.</div>
         <label class="check"><input id="performanceStatsToggle" type="checkbox"> Show Performance Stats</label>
+      </section>
+      <section><h4>View Filter Audit</h4>
+        <div class="hint">Export tile names, .tiles properties, furniture-catalog matches, and the current View Filter classification. No game images or local file paths are included.</div>
+        <div class="row"><button id="exportFilterAuditBtn" type="button" disabled>Export Audit JSON</button></div>
       </section>
       <section><h4>Getting Started</h4>
         <div class="hint">Windows and macOS steps for finding and selecting the correct game media folder.</div>
@@ -288,6 +296,16 @@
   </div>
   <div class="dialogActions"><button id="pickerCancelBtn" type="button">Cancel</button></div>
 </dialog>
+<dialog id="debugPickerDialog" class="dialog pickerDialog">
+  <div class="dialogTitle"><div><b>Debug object</b><small>Choose the object on this cell whose raw tile data you want to inspect.</small></div><button id="debugPickerCloseBtn" type="button">×</button></div>
+  <div class="dialogBody"><div id="debugPickerInfo" class="hint"></div><div id="debugChoices" class="pickerChoices"></div></div>
+  <div class="dialogActions"><button id="debugPickerCancelBtn" type="button">Cancel</button></div>
+</dialog>
+<dialog id="debugInfoDialog" class="dialog debugInfoDialog">
+  <div class="dialogTitle"><div><b>Tile Debug</b><small>Raw classification, source, asset, property and Furniture Catalog data.</small></div><button id="debugInfoCloseBtn" type="button">×</button></div>
+  <div class="dialogBody"><pre id="debugInfoContent"></pre></div>
+  <div class="dialogActions"><button id="copyDebugBtn" type="button">Copy</button><button id="debugInfoDoneBtn" type="button" class="primary">Done</button></div>
+</dialog>
 <dialog id="eraseDialog" class="dialog eraseDialog">
   <div class="dialogTitle">
     <div><b>Erase objects</b><small>Select exactly which objects on this cell should be removed.</small></div>
@@ -329,6 +347,6 @@
 <input id="mediaInput" type="file" webkitdirectory multiple hidden>
 <input id="jsonInput" type="file" accept=".json,application/json" hidden>
 <script src="config/release-config.js"></script>
-<script src="dist/app.js?v=20270101-v140"></script>
+<script src="dist/app.js?v=20270101-v150-dev1"></script>
 </body>
 </html>

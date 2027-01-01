@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0-dev.1 — 1 January 2027 (development only)
+
+- Introduced versioned online media manifests with integrity verification and lazy texture/map loading.
+- Added an offline packaging tool and local-media fallback.
+- Added synthetic hosted-media regression tests. Actual authorized game files, hosting and real-data acceptance are still pending.
+
 ## 1.4.0 — 1 January 2027
 
 - Improved searchable asset catalog with structural Building categories, synonyms, metadata and tile IDs, pagination and sticky search controls.

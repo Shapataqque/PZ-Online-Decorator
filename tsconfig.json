@@ -17,6 +17,7 @@
     "src/types.ts",
     "src/model.ts",
     "src/pack.ts",
+    "src/hostedmedia.ts",
     "src/assets.ts",
     "src/furniture-data.ts",
     "src/buildingtiles-data.ts",

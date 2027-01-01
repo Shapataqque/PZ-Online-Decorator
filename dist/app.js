@@ -375,6 +375,173 @@ var PZODT;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
+    PZODT.HOSTED_SCHEMA = 1, PZODT.HOSTED_INDEX_LIMIT = 64 * 1024 * 1024, PZODT.HOSTED_PACK_LIMIT = 256 * 1024 * 1024;
+    const record = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    const str = (v, max = 160) => typeof v === 'string' && v.length > 0 && v.length <= max;
+    const ident = (v) => str(v, 100) && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(v);
+    const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+    const requireValid = (ok, msg) => { if (!ok)
+        throw new Error('Hosted media: ' + msg); };
+    const array = (v, max) => { if (!Array.isArray(v) || v.length > max)
+        throw new Error('Hosted media: invalid array size'); return v; };
+    function validateHostedFile(v, dataset, maxBytes, extension) {
+        if (!record(v) || !str(v.path, 400) || !v.path.startsWith('versions/' + dataset + '/') || !v.path.endsWith(extension) || !v.path.split('/').every(x => /^[a-zA-Z0-9_.-]+$/.test(x) && x !== '.' && x !== '..') || !int(v.bytes, 1, maxBytes) || typeof v.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(v.sha256))
+            throw new Error('Hosted media: invalid file reference');
+        return { path: v.path, bytes: v.bytes, sha256: v.sha256 };
+    }
+    PZODT.validateHostedFile = validateHostedFile;
+    function validateHostedManifest(v) {
+        if (!record(v) || v.format !== 'PZODTHostedMedia' || v.schemaVersion !== PZODT.HOSTED_SCHEMA || !ident(v.datasetId) || !str(v.gameVersion, 80))
+            throw new Error('Hosted media: unsupported manifest');
+        return { format: 'PZODTHostedMedia', schemaVersion: 1, datasetId: v.datasetId, gameVersion: v.gameVersion, index: validateHostedFile(v.index, v.datasetId, PZODT.HOSTED_INDEX_LIMIT, '.json') };
+    }
+    PZODT.validateHostedManifest = validateHostedManifest;
+    function validateHostedIndex(v, manifest) {
+        if (!record(v) || v.format !== 'PZODTHostedIndex' || v.schemaVersion !== PZODT.HOSTED_SCHEMA || v.datasetId !== manifest.datasetId || v.gameVersion !== manifest.gameVersion)
+            throw new Error('Hosted media: index version mismatch');
+        const sources = [], bySource = new Map();
+        for (const raw of array(v.sources, 20000)) {
+            if (!record(raw) || !ident(raw.id) || bySource.has(raw.id) || !int(raw.width, 1, 16384) || !int(raw.height, 1, 16384) || raw.width * raw.height > 64 * 1024 * 1024)
+                throw new Error('Hosted media: invalid source');
+            const source = { id: raw.id, width: raw.width, height: raw.height, file: validateHostedFile(raw.file, manifest.datasetId, PZODT.MAX_PNG_BYTES, '.png') };
+            sources.push(source);
+            bySource.set(source.id, source);
+        }
+        const assets = [], keys = new Set();
+        for (const raw of array(v.assets, 600000)) {
+            if (!record(raw) || !str(raw.name, 160) || !str(raw.tilesetName, 140) || !int(raw.tileIndex, 0, 1000000) || !ident(raw.sourceId))
+                throw new Error('Hosted media: invalid sprite');
+            const source = bySource.get(raw.sourceId), parsed = PZODT.parseTileName(raw.name), key = PZODT.tileCatalogId(raw.tilesetName, raw.tileIndex);
+            if (!source || keys.has(key) || parsed.tilesetName.toLowerCase() !== raw.tilesetName.toLowerCase() || parsed.tileIndex !== raw.tileIndex || !int(raw.sx, 0, source.width - 1) || !int(raw.sy, 0, source.height - 1) || !int(raw.sw, 1, source.width) || !int(raw.sh, 1, source.height) || raw.sx + raw.sw > source.width || raw.sy + raw.sh > source.height || !int(raw.frameW, 1, 16384) || !int(raw.frameH, 1, 16384) || !int(raw.offsetX, -16384, 16384) || !int(raw.offsetY, -16384, 16384) || !int(raw.scale, 1, 8))
+                throw new Error('Hosted media: invalid sprite geometry or identity');
+            keys.add(key);
+            assets.push({ name: raw.name, tilesetName: raw.tilesetName, tileIndex: raw.tileIndex, sourceId: raw.sourceId, sx: raw.sx, sy: raw.sy, sw: raw.sw, sh: raw.sh, frameW: raw.frameW, frameH: raw.frameH, offsetX: raw.offsetX, offsetY: raw.offsetY, scale: raw.scale });
+        }
+        requireValid(assets.length > 0, 'empty sprite catalog');
+        const properties = [], propKeys = new Set();
+        for (const row of array(v.properties, 600000)) {
+            if (!Array.isArray(row) || row.length !== 2 || !str(row[0], 180) || !/:\d+$/.test(row[0]) || propKeys.has(row[0]) || !record(row[1]))
+                throw new Error('Hosted media: invalid tile properties');
+            const p = Object.create(null), entries = Object.entries(row[1]);
+            requireValid(entries.length <= 4096, 'too many tile properties');
+            for (const [k, value] of entries) {
+                if (!str(k, 200) || typeof value !== 'string' || value.length > 2048 || ['__proto__', 'constructor', 'prototype'].includes(k))
+                    throw new Error('Hosted media: invalid tile property');
+                p[k] = value;
+            }
+            propKeys.add(row[0]);
+            properties.push([row[0], p]);
+        }
+        const maps = [], mapIds = new Set();
+        let cellsTotal = 0;
+        for (const raw of array(v.maps, 128)) {
+            if (!record(raw) || !ident(raw.id) || !str(raw.label, 160) || mapIds.has(raw.id))
+                throw new Error('Hosted media: invalid map dataset');
+            mapIds.add(raw.id);
+            const cells = [], seen = new Set();
+            for (const c of array(raw.cells, 30000)) {
+                if (!record(c) || !int(c.x, -100000, 100000) || !int(c.y, -100000, 100000) || ++cellsTotal > 100000)
+                    throw new Error('Hosted media: invalid map cell');
+                const key = c.x + ',' + c.y;
+                if (seen.has(key))
+                    throw new Error('Hosted media: duplicate map cell');
+                seen.add(key);
+                cells.push({ x: c.x, y: c.y, header: validateHostedFile(c.header, manifest.datasetId, 64 * 1024 * 1024, '.lotheader'), pack: validateHostedFile(c.pack, manifest.datasetId, PZODT.HOSTED_PACK_LIMIT, '.lotpack') });
+            }
+            requireValid(cells.length > 0, 'empty map dataset');
+            maps.push({ id: raw.id, label: raw.label, cells, ...(raw.worldMap === undefined ? {} : { worldMap: validateHostedFile(raw.worldMap, manifest.datasetId, 96 * 1024 * 1024, '.xml') }) });
+        }
+        return { format: 'PZODTHostedIndex', schemaVersion: 1, datasetId: manifest.datasetId, gameVersion: manifest.gameVersion, sources, assets, properties, maps };
+    }
+    PZODT.validateHostedIndex = validateHostedIndex;
+    class HostedMediaClient {
+        constructor(url, origin = location.origin, request = fetch.bind(globalThis)) {
+            this.request = request;
+            this.active = 0;
+            this.queue = [];
+            this.inFlight = new Map();
+            this.manifest = null;
+            this.index = null;
+            const u = new URL(url, origin);
+            if (u.origin !== origin || u.username || u.password || u.search || u.hash || !/^https?:$/.test(u.protocol))
+                throw new Error('Hosted media: same-origin manifest required');
+            this.manifestUrl = u;
+            this.root = new URL('.', u);
+        }
+        async acquire() { if (this.active >= 6)
+            await new Promise(r => this.queue.push(() => { this.active++; r(); }));
+        else
+            this.active++; }
+        release() { this.active--; this.queue.shift()?.(); }
+        async download(url, max, cache, expected) {
+            await this.acquire();
+            const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 60000);
+            try {
+                const res = await this.request(url.href, { credentials: 'omit', redirect: 'error', cache, signal: controller.signal });
+                if (!res.ok)
+                    throw new Error('Hosted media unavailable (HTTP ' + res.status + ')');
+                if (!res.body)
+                    throw new Error('Hosted media: empty response');
+                const reader = res.body.getReader(), chunks = [];
+                let total = 0;
+                try {
+                    for (;;) {
+                        const r = await reader.read();
+                        if (r.done)
+                            break;
+                        total += r.value.byteLength;
+                        if (total > max)
+                            throw new Error('Hosted media: response exceeds size limit');
+                        chunks.push(r.value);
+                    }
+                }
+                catch (err) {
+                    void reader.cancel().catch(() => { });
+                    throw err;
+                }
+                finally {
+                    reader.releaseLock();
+                }
+                if (expected !== undefined && total !== expected)
+                    throw new Error('Hosted media: file size mismatch');
+                const bytes = new Uint8Array(total);
+                let at = 0;
+                for (const c of chunks) {
+                    bytes.set(c, at);
+                    at += c.length;
+                }
+                return bytes.buffer;
+            }
+            finally {
+                clearTimeout(timer);
+                this.release();
+            }
+        }
+        json(data) { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data)); }
+        async load() { const m = validateHostedManifest(this.json(await this.download(this.manifestUrl, 65536, 'no-cache'))); this.manifest = m; const index = validateHostedIndex(this.json(await this.read(m.index)), m); this.index = index; return index; }
+        read(ref) {
+            const manifest = this.manifest;
+            if (!manifest)
+                throw new Error('Hosted media: manifest not loaded');
+            const checked = validateHostedFile(ref, manifest.datasetId, PZODT.HOSTED_PACK_LIMIT, '');
+            const key = checked.path + '|' + checked.sha256 + '|' + checked.bytes, old = this.inFlight.get(key);
+            if (old)
+                return old;
+            const u = new URL(checked.path, this.root);
+            if (u.origin !== this.root.origin || !u.href.startsWith(this.root.href))
+                throw new Error('Hosted media: invalid path');
+            const p = (async () => { const data = await this.download(u, checked.bytes, 'force-cache', checked.bytes); const digest = await crypto.subtle.digest('SHA-256', data), actual = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join(''); if (actual !== checked.sha256)
+                throw new Error('Hosted media: integrity check failed'); return data; })();
+            this.inFlight.set(key, p);
+            void p.finally(() => this.inFlight.delete(key)).catch(() => { });
+            return p;
+        }
+        file(ref) { return { name: ref.path.split('/').pop(), size: ref.bytes, arrayBuffer: () => this.read(ref), text: async () => new TextDecoder('utf-8', { fatal: true }).decode(await this.read(ref)) }; }
+    }
+    PZODT.HostedMediaClient = HostedMediaClient;
+})(PZODT || (PZODT = {}));
+var PZODT;
+(function (PZODT) {
     class AssetManager {
         constructor() {
             this.assets = new Map();
@@ -385,6 +552,10 @@ var PZODT;
             this.imageBitmaps = new Map();
             this.legacyTreeFamilies = null;
             this.sourceSeq = 1;
+            this.remoteSources = new Map();
+            this.remoteBitmaps = new Map();
+            this.remoteBitmapBytes = 0;
+            this.onHostedError = () => { };
             this.loadedFileKeys = new Set();
             this.onChanged = () => { };
         }
@@ -408,12 +579,57 @@ var PZODT;
         asset(name) { return this.assets.get(name) ?? this.byKey.get(this.tileKey(name)) ?? null; }
         isLegacyTreePlaceholder(name) { return /^vegetation_trees_01_\d+$/i.test(name); }
         resolveAsset(name, worldX = 0, worldY = 0) { return this.isLegacyTreePlaceholder(name) ? this.legacyTreeAsset(name, worldX, worldY) : this.asset(name); }
-        async bitmap(sourceId) { let p = this.imageBitmaps.get(sourceId); if (p)
-            return p; const s = this.sources.get(sourceId); if (!s)
-            throw new Error('Missing source'); if (s.width < 1 || s.height < 1 || s.width > 16384 || s.height > 16384 || s.width * s.height > 64 * 1024 * 1024)
-            throw new Error('Image dimensions exceed browser safety limits'); p = createImageBitmap(s.blob); this.imageBitmaps.set(sourceId, p); return p; }
+        registerHosted(index, client) {
+            const prefix = 'online-' + index.datasetId + ':';
+            for (const source of index.sources)
+                this.remoteSources.set(prefix + source.id, { source, client });
+            for (const asset of index.assets)
+                this.addAsset({ ...asset, sourceId: prefix + asset.sourceId });
+        }
+        async bitmap(sourceId) {
+            let p = this.imageBitmaps.get(sourceId);
+            if (p) {
+                const bytes = this.remoteBitmaps.get(sourceId);
+                if (bytes !== undefined) {
+                    this.remoteBitmaps.delete(sourceId);
+                    this.remoteBitmaps.set(sourceId, bytes);
+                }
+                return p;
+            }
+            const local = this.sources.get(sourceId), remote = this.remoteSources.get(sourceId), s = local ?? remote?.source;
+            if (!s)
+                throw new Error('Missing source');
+            if (s.width < 1 || s.height < 1 || s.width > 16384 || s.height > 16384 || s.width * s.height > 64 * 1024 * 1024)
+                throw new Error('Image dimensions exceed browser safety limits');
+            p = (async () => { const blob = local?.blob ?? new Blob([await remote.client.read(remote.source.file)], { type: 'image/png' }); const b = await createImageBitmap(blob); if (remote && (b.width !== s.width || b.height !== s.height)) {
+                b.close();
+                throw new Error('Hosted media: texture dimensions mismatch');
+            } return b; })();
+            this.imageBitmaps.set(sourceId, p);
+            if (remote) {
+                const bytes = s.width * s.height * 4;
+                this.remoteBitmaps.set(sourceId, bytes);
+                this.remoteBitmapBytes += bytes;
+                while (this.remoteBitmapBytes > 128 * 1024 * 1024 && this.remoteBitmaps.size > 1) {
+                    const oldest = this.remoteBitmaps.keys().next().value;
+                    this.remoteBitmapBytes -= this.remoteBitmaps.get(oldest);
+                    this.remoteBitmaps.delete(oldest);
+                    this.imageBitmaps.delete(oldest);
+                }
+            }
+            void p.catch(err => { if (this.imageBitmaps.get(sourceId) === p) {
+                this.imageBitmaps.delete(sourceId);
+                const old = this.remoteBitmaps.get(sourceId);
+                if (old !== undefined) {
+                    this.remoteBitmapBytes -= old;
+                    this.remoteBitmaps.delete(sourceId);
+                }
+            } if (remote && this.remoteSources.has(sourceId))
+                this.onHostedError(String(err.message || err)); });
+            return p;
+        }
         clear() { for (const s of this.sources.values())
-            URL.revokeObjectURL(s.objectUrl); this.assets.clear(); this.sources.clear(); this.sheets.clear(); this.byKey.clear(); this.tilesetStats.clear(); this.imageBitmaps.clear(); this.legacyTreeFamilies = null; this.loadedFileKeys.clear(); this.onChanged(); }
+            URL.revokeObjectURL(s.objectUrl); this.assets.clear(); this.sources.clear(); this.remoteSources.clear(); this.remoteBitmaps.clear(); this.remoteBitmapBytes = 0; this.sheets.clear(); this.byKey.clear(); this.tilesetStats.clear(); this.imageBitmaps.clear(); this.legacyTreeFamilies = null; this.loadedFileKeys.clear(); this.onChanged(); }
         dominantScale() { let a = 0, b = 0, i = 0; for (const x of this.assets.values()) {
             x.scale >= 2 ? b++ : a++;
             if (++i > 5000)
@@ -505,7 +721,7 @@ var PZODT;
             if (a)
                 return a;
         } return null; }
-        hasSource(id) { return this.sources.has(id); }
+        hasSource(id) { return this.sources.has(id) || this.remoteSources.has(id); }
         catalogAssets() { return [...this.byKey.values()]; }
         tilesetNames() { const s = new Set(); for (const a of this.assets.values())
             s.add(a.tilesetName); return [...s].sort(); }
@@ -1229,13 +1445,39 @@ var PZODT;
                 hash ^= s.charCodeAt(i);
                 hash = Math.imul(hash, 16777619);
             } this.mediaSignature = `${arr.length}:${hash >>> 0}`; return [...this.datasets.values()].filter(d => [...d.headers.keys()].some(k => d.packs.has(k))).sort((a, b) => b.headers.size - a.headers.size).map(d => ({ id: d.id, label: d.path || '(media)', headers: d.headers.size, packs: d.packs.size })); }
+        registerHosted(index, client) {
+            this.datasets.clear();
+            this.hcache.clear();
+            this.pcache.clear();
+            this.allFiles = [];
+            this.mediaSignature = 'hosted:' + index.datasetId;
+            const list = [];
+            for (const map of index.maps) {
+                const ds = { id: map.id, path: map.label, headers: new Map(), packs: new Map(), worldMap: map.worldMap ? client.file(map.worldMap) : undefined };
+                for (const cell of map.cells) {
+                    const k = key(cell.x, cell.y);
+                    ds.headers.set(k, client.file(cell.header));
+                    ds.packs.set(k, client.file(cell.pack));
+                }
+                this.datasets.set(ds.id, ds);
+                list.push({ id: ds.id, label: map.label, headers: ds.headers.size, packs: ds.packs.size });
+            }
+            return list;
+        }
         selectedBytes() { return this.allFiles.reduce((n, f) => n + f.size, 0); }
         assetFiles() { return this.allFiles.filter(f => /\.(png|pack)$/i.test(f.name)); }
         tileDefFiles() { return this.allFiles.filter(f => /\.tiles$/i.test(f.name)); }
         worldMapFile(datasetId) { return this.datasets.get(datasetId)?.worldMap ?? null; }
         async header(ds, f, cx, cy) { if (f.size < 4 || f.size > 64 * 1024 * 1024)
-            throw new Error('Map header size is outside supported limits'); const ck = `${ds.id}|H|${cx},${cy}`; let q = this.hcache.get(ck); if (q)
-            return q; q = (async () => { const r = new R(await f.arrayBuffer()); let version = 0, magic = r.ascii(4); if (magic === 'LOTH') {
+            throw new Error('Map header size is outside supported limits'); const ck = `${ds.id}|H|${cx},${cy}`; let q = this.hcache.get(ck); if (q) {
+            this.hcache.delete(ck);
+            this.hcache.set(ck, q);
+            while (this.hcache.size > 64)
+                this.hcache.delete(this.hcache.keys().next().value);
+            void q.catch(() => { if (this.hcache.get(ck) === q)
+                this.hcache.delete(ck); });
+            return q;
+        } q = (async () => { const r = new R(await f.arrayBuffer()); let version = 0, magic = r.ascii(4); if (magic === 'LOTH') {
             version = r.i32();
         }
         else {
@@ -1286,10 +1528,19 @@ var PZODT;
                     rooms[id].buildingIndex = i;
             }
             buildings.push({ id: i, roomIds: ids });
-        } return { cellX: cx, cellY: cy, version, tiles, chunkW, chunkH, minLevel: min, maxLevel: max, rooms, buildings }; })(); this.hcache.set(ck, q); return q; }
+        } return { cellX: cx, cellY: cy, version, tiles, chunkW, chunkH, minLevel: min, maxLevel: max, rooms, buildings }; })(); this.hcache.set(ck, q); while (this.hcache.size > 64)
+            this.hcache.delete(this.hcache.keys().next().value); void q.catch(() => { if (this.hcache.get(ck) === q)
+            this.hcache.delete(ck); }); return q; }
         async pack(ds, f, k) { if (f.size < 4 || f.size > 1024 * 1024 * 1024)
-            throw new Error('Map pack size is outside supported limits'); const ck = `${ds.id}|P|${k}`; let q = this.pcache.get(ck); if (q)
-            return q; q = (async () => { const data = await f.arrayBuffer(), r = new R(data); let version = 0, n = 0, magic = r.ascii(4); if (magic === 'LOTP') {
+            throw new Error('Map pack size is outside supported limits'); const ck = `${ds.id}|P|${k}`; let q = this.pcache.get(ck); if (q) {
+            this.pcache.delete(ck);
+            this.pcache.set(ck, q);
+            while (this.pcache.size > 4)
+                this.pcache.delete(this.pcache.keys().next().value);
+            void q.catch(() => { if (this.pcache.get(ck) === q)
+                this.pcache.delete(ck); });
+            return q;
+        } q = (async () => { const data = await f.arrayBuffer(), r = new R(data); let version = 0, n = 0, magic = r.ascii(4); if (magic === 'LOTP') {
             version = r.i32();
             n = r.i32();
         }
@@ -1299,7 +1550,9 @@ var PZODT;
         } if (n <= 0 || n > 100000)
             throw new Error('Invalid lotpack table'); const c = Math.round(Math.sqrt(n)); if (c * c !== n)
             throw new Error('Invalid chunk grid'); const offsets = []; for (let i = 0; i < n; i++)
-            offsets.push(r.i64()); return { version, chunkCount: n, chunksPerCell: c, offsets, data }; })(); this.pcache.set(ck, q); return q; }
+            offsets.push(r.i64()); return { version, chunkCount: n, chunksPerCell: c, offsets, data }; })(); this.pcache.set(ck, q); while (this.pcache.size > 4)
+            this.pcache.delete(this.pcache.keys().next().value); void q.catch(() => { if (this.pcache.get(ck) === q)
+            this.pcache.delete(ck); }); return q; }
         async geom(ds) { if (ds.cellSize)
             return; const e = [...ds.headers.entries()].find(([k]) => ds.packs.has(k)) ?? [...ds.headers.entries()][0]; if (!e)
             throw new Error('No map headers'); const [k0, hf] = e, [cx, cy] = k0.split(',').map(Number), h = await this.header(ds, hf, cx, cy), pf = ds.packs.get(k0); let c = 32; if (pf)
@@ -1706,6 +1959,7 @@ var PZODT;
             this.placementGhost = [];
             this.dynamicWallCells = new Set();
             this.ghostBitmaps = new Map();
+            this.textureRetryAfter = new Map();
             this.chunkCache = new Map();
             this.dirtyChunks = new Set();
             this.cachedBatchCount = 0;
@@ -1753,7 +2007,8 @@ var PZODT;
             const a = this.assets.resolveAsset(c.name, ox + c.x, oy + c.y);
             if (!a || this.ghostBitmaps.has(a.sourceId))
                 continue;
-            this.assets.bitmap(a.sourceId).then(b => { this.ghostBitmaps.set(a.sourceId, b); this.request(); }).catch(() => { });
+            this.assets.bitmap(a.sourceId).then(b => { this.ghostBitmaps.set(a.sourceId, b); while (this.ghostBitmaps.size > 16)
+                this.ghostBitmaps.delete(this.ghostBitmaps.keys().next().value); this.request(); }).catch(() => { });
         } this.request(); }
         clearPlacementGhost() { if (!this.placementGhost.length)
             return; this.placementGhost = []; this.request(); }
@@ -1770,7 +2025,7 @@ var PZODT;
             this.dirtyChunks.add(this.chunkKey(z, Math.floor(x / SPATIAL_CHUNK_SIZE), Math.floor(y / SPATIAL_CHUNK_SIZE)));
         } this.request(); }
         resetTextures() { this.textureEpoch++; for (const t of this.resolved.values())
-            this.gl.deleteTexture(t.tex); this.textures.clear(); this.resolved.clear(); this.request(); }
+            this.gl.deleteTexture(t.tex); this.textures.clear(); this.resolved.clear(); this.textureRetryAfter.clear(); this.request(); }
         assetsChanged() { this.ghostBitmaps.clear(); this.resetTextures(); this.invalidateAllGeometry(); }
         resize() { const r = this.canvas.getBoundingClientRect(), q = this.ratio(), w = Math.max(1, Math.round(r.width * q)), h = Math.max(1, Math.round(r.height * q)); if (this.canvas.width !== w || this.canvas.height !== h) {
             this.canvas.width = w;
@@ -1806,8 +2061,11 @@ var PZODT;
             this.request();
         }
         else
-            this.gl.deleteTexture(t); return r; }); this.textures.set(id, p); return p; }
-        ensure(id) { if (this.resolved.has(id))
+            this.gl.deleteTexture(t); return r; }); this.textures.set(id, p); void p.catch(() => { if (this.textures.get(id) === p) {
+            this.textures.delete(id);
+            this.textureRetryAfter.set(id, performance.now() + 15000);
+        } }); return p; }
+        ensure(id) { if (this.resolved.has(id) || (this.textureRetryAfter.get(id) ?? 0) > performance.now())
             return; this.texture(id).catch(console.warn); }
         chunkKey(z, cx, cy) { return `${z}:${cx}:${cy}`; }
         invalidateCell(z, x, y) { const cx = Math.floor(x / SPATIAL_CHUNK_SIZE), cy = Math.floor(y / SPATIAL_CHUNK_SIZE), k = this.chunkKey(z, cx, cy); this.dirtyChunks.add(k); this.request(); }
@@ -2628,7 +2886,7 @@ var PZODT;
 })(PZODT || (PZODT = {}));
 var PZODT;
 (function (PZODT) {
-    const APP_VERSION = '1.4.0';
+    const APP_VERSION = '1.5.0-dev.1';
     const el = (id) => document.getElementById(id);
     const storeGet = (k) => { try {
         return localStorage.getItem(k);
@@ -2677,6 +2935,8 @@ var PZODT;
             this.tileSearchTimer = 0;
             this.furnitureSearchTimer = 0;
             this.mediaBusy = false;
+            this.mediaMode = null;
+            this.onlineMedia = null;
             this.rememberedFolder = null;
             this.pendingEraseCandidates = [];
             this.lastDebugText = '';
@@ -2719,6 +2979,7 @@ var PZODT;
             this.editor.onDebugCandidates = (items, p) => this.showDebugChoices(items, p);
             this.editor.onEraseCandidates = (items, p) => this.showEraseChoices(items, p);
             this.assets.onChanged = () => this.assetsChanged();
+            this.assets.onHostedError = message => this.setStatus(message + ' — Retry by reopening the online media or use local media.');
             this.bind();
             this.worldMapPicker.onHover = (x, y) => el('worldMapHover').textContent = `Hover ${x}, ${y}`;
             this.worldMapPicker.onSelect = (x, y) => this.updateWorldMapSelection(x, y);
@@ -2739,15 +3000,16 @@ var PZODT;
             this.dynamicWallToggle.checked = storeGet('pzodt.dynamicWallFilter') === '1';
             setTimeout(() => this.renderer.center(), 50);
             this.configureRelease();
-            void this.restoreMediaFolder();
-            if (storeGet('pzodt.tutorialSeen') !== '1')
-                setTimeout(() => this.openTutorial(), 0);
+            void this.initializeMedia();
         }
         classify(n) { let c = this.classificationCache.get(n); if (c)
             return c; c = this.tileDefs.classify(n, this.catalog.furnitureTiles, this.catalog.viewCategoryOverride(n)); this.classificationCache.set(n, c); return c; }
         objectVisible(n) { return this.filters.get(this.classify(n)) !== false; }
         setStatus(s) { this.status.textContent = s; }
-        updateMediaUi(state, message = '') { const ready = state === 'ready', busy = state === 'indexing', datasets = el('datasetSelect').options.length && !!el('datasetSelect').value; document.body.classList.toggle('mediaNeeded', !ready); const choose = el('chooseMediaBtn'), noticeChoose = el('mediaNoticeChooseBtn'), loadWorld = el('loadLocationBtn'), load = el('loadBtn'), audit = el('exportFilterAuditBtn'), notice = el('mediaNoticeText'), loadStatus = el('loadStatus'); choose.disabled = busy; noticeChoose.disabled = busy; choose.textContent = ready ? 'Change Media Folder…' : busy ? 'Indexing Media…' : 'Choose Media Folder…'; loadWorld.disabled = !ready || !datasets; loadWorld.title = ready && !datasets ? 'No paired map files found. Select the full media folder containing maps and texturepacks.' : ''; loadWorld.classList.toggle('primary', ready && !!datasets); choose.classList.toggle('primary', !ready); load.disabled = !ready || !datasets; if (audit)
+        updateMediaUi(state, message = '') { const ready = state === 'ready', busy = state === 'indexing', datasets = el('datasetSelect').options.length && !!el('datasetSelect').value; document.body.classList.toggle('mediaNeeded', !ready); const choose = el('chooseMediaBtn'), noticeChoose = el('mediaNoticeChooseBtn'), loadWorld = el('loadLocationBtn'), load = el('loadBtn'), audit = el('exportFilterAuditBtn'), notice = el('mediaNoticeText'), loadStatus = el('loadStatus'); choose.disabled = busy; noticeChoose.disabled = busy; choose.textContent = ready ? (this.mediaMode === 'hosted' ? 'Use Local Media…' : 'Change Media Folder…') : busy ? 'Loading Media…' : 'Choose Media Folder…'; const online = el('useHostedMediaBtn'); if (online) {
+            online.disabled = busy || this.mediaMode === 'hosted' && ready;
+            online.classList.toggle('hidden', !releaseConfig().hostedMediaManifest);
+        } loadWorld.disabled = !ready || !datasets; loadWorld.title = ready && !datasets ? 'No paired map files found. Select the full media folder containing maps and texturepacks.' : ''; loadWorld.classList.toggle('primary', ready && !!datasets); choose.classList.toggle('primary', !ready); load.disabled = !ready || !datasets; if (audit)
             audit.disabled = !ready; if (message) {
             notice.textContent = message;
             loadStatus.textContent = message;
@@ -2757,7 +3019,7 @@ var PZODT;
             loadStatus.textContent = 'Select the Project Zomboid media folder, usually steamapps/common/ProjectZomboid/media.';
         }
         else if (ready) {
-            loadStatus.textContent = datasets ? 'Media library ready. Enter coordinates and load a location.' : 'Textures ready, but no matching .lotheader / .lotpack map files were found. Select the full media folder.';
+            loadStatus.textContent = datasets ? 'Media library ready. Enter coordinates and load a location.' : this.mediaMode === 'hosted' ? 'Online textures ready, but no online map dataset is configured.' : 'Textures ready, but no matching .lotheader / .lotpack map files were found. Select the full media folder.';
         } this.updateWorldMapChoiceUi(); }
         bind() {
             document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => this.editor.setTool(b.dataset.tool));
@@ -2769,6 +3031,8 @@ var PZODT;
             el('mediaResultOkBtn').onclick = () => el('mediaResultDialog').close();
             el('mediaResultCloseBtn').onclick = () => el('mediaResultDialog').close();
             el('mediaResultRetryBtn').onclick = () => { el('mediaResultDialog').close(); void this.chooseMediaFolder(); };
+            if (el('useHostedMediaBtn'))
+                el('useHostedMediaBtn').onclick = () => void this.loadHostedMedia(true);
             el('newMapBtn').onclick = () => this.newMap();
             el('chooseMediaBtn').onclick = () => void this.chooseMediaFolder();
             el('mediaNoticeChooseBtn').onclick = () => void this.chooseMediaFolder();
@@ -3001,12 +3265,85 @@ var PZODT;
             el(kind + 'Next').disabled = page.page + 1 >= page.pageCount;
         }
         newMap() { if ((this.map.layers.some(l => l.cells.size) || [...this.map.baseStacks.values()].some(m => m.size)) && !confirm('Start a new map? Unsaved edits will be lost.'))
-            return; this.map = new PZODT.PZMapModel(64, 64); this.history = new PZODT.History(); this.editor.history = this.history; this.renderer.mapReplaced(); this.dynamicHoverKey = this.dynamicWallRoomKey = ''; this.roomMaskCache.clear(); this.refreshAll(); this.renderer.center(); }
+            return; this.map = new PZODT.PZMapModel(64, 64); if (this.onlineMedia) {
+            this.map.properties['pzodt.assetDataset'] = this.onlineMedia.datasetId;
+            this.map.properties['pzodt.gameVersion'] = this.onlineMedia.gameVersion;
+        } this.history = new PZODT.History(); this.editor.history = this.history; this.renderer.mapReplaced(); this.dynamicHoverKey = this.dynamicWallRoomKey = ''; this.roomMaskCache.clear(); this.refreshAll(); this.renderer.center(); }
         updateRememberedFolderUi() { el('reconnectMediaBtn').classList.toggle('hidden', !this.rememberedFolder || !!this.mediaReadySignature || this.mediaBusy); el('forgetMediaBtn').disabled = !this.rememberedFolder || this.mediaBusy; el('mediaResultRetryBtn').disabled = this.mediaBusy; }
         showMediaResult(state, message) { const d = el('mediaResultDialog'); d.dataset.result = state; el('mediaResultTitle').textContent = state === 'success' ? 'Media loaded successfully' : state === 'partial' ? 'Media partially loaded' : 'Media loading failed'; el('mediaResultMessage').textContent = message; const retry = el('mediaResultRetryBtn'); retry.classList.toggle('hidden', state === 'success'); retry.disabled = this.mediaBusy; if (!d.open)
             d.showModal(); }
         mediaFailure(message, notify = true) { const previous = !!this.mediaReadySignature; this.updateMediaUi(previous ? 'ready' : 'error', message); this.setStatus(message); if (notify)
             this.showMediaResult('error', message + (previous ? '\nYour previously loaded media is still available.' : '')); }
+        async initializeMedia() {
+            if (releaseConfig().hostedMediaManifest && await this.loadHostedMedia(false))
+                return;
+            await this.restoreMediaFolder();
+            if (!this.mediaReadySignature && storeGet('pzodt.tutorialSeen') !== '1')
+                setTimeout(() => this.openTutorial(), 0);
+        }
+        async loadHostedMedia(notify) {
+            const url = releaseConfig().hostedMediaManifest;
+            if (!url || this.mediaBusy)
+                return false;
+            this.mediaBusy = true;
+            this.updateRememberedFolderUi();
+            this.updateMediaUi('indexing', 'Connecting to online media…');
+            try {
+                const client = new PZODT.HostedMediaClient(url), index = await client.load();
+                this.mediaReadySignature = '';
+                this.onlineMedia = index;
+                this.mediaMode = 'hosted';
+                this.worldMapCache.clear();
+                this.tileDefs.clear();
+                this.classificationCache.clear();
+                this.catalog.invalidateSearch();
+                this.assets.clear();
+                for (const [key, props] of index.properties)
+                    this.tileDefs.props.set(key, props);
+                this.assets.registerHosted(index, client);
+                const list = this.importer.registerHosted(index, client);
+                this.populateDatasets(list);
+                this.mediaReadySignature = this.importer.mediaSignature;
+                if (!this.map.layers.some(l => l.cells.size) && ![...this.map.baseStacks.values()].some(m => m.size)) {
+                    this.map.properties['pzodt.assetDataset'] = index.datasetId;
+                    this.map.properties['pzodt.gameVersion'] = index.gameVersion;
+                }
+                this.roomMaskCache.clear();
+                this.dynamicHoverKey = '';
+                this.catalog.invalidateSearch();
+                this.refreshHeightPresets();
+                this.assetsChanged();
+                this.updateMediaUi('ready');
+                const msg = `Online media ready: Project Zomboid ${index.gameVersion} · ${index.assets.length.toLocaleString()} sprites · ${index.maps.length} map dataset(s). Textures load on demand.`;
+                this.setStatus(msg);
+                if (notify)
+                    this.showMediaResult(index.maps.length ? 'success' : 'partial', msg + (index.maps.length ? '' : '\nNo online map dataset is configured yet.'));
+                return true;
+            }
+            catch (err) {
+                const msg = 'Online media unavailable: ' + String(err.message || err) + '. You can still choose a local media folder.';
+                this.updateMediaUi(this.mediaReadySignature ? 'ready' : 'needed', msg);
+                this.setStatus(msg);
+                if (notify)
+                    this.showMediaResult('error', msg);
+                return false;
+            }
+            finally {
+                this.mediaBusy = false;
+                this.updateRememberedFolderUi();
+            }
+        }
+        populateDatasets(list) { const select = el('datasetSelect'); select.replaceChildren(); for (const d of list) {
+            const o = document.createElement('option');
+            o.value = d.id;
+            o.textContent = `${d.label} · ${d.headers} headers / ${d.packs} lotpacks`;
+            select.appendChild(o);
+        } if (!list.length) {
+            const o = document.createElement('option');
+            o.value = '';
+            o.textContent = 'No map dataset found';
+            select.appendChild(o);
+        } }
         async restoreMediaFolder() { if (!PZODT.LocalMediaFolder.supported())
             return; try {
             const folder = await PZODT.LocalMediaFolder.remembered();
@@ -3117,17 +3454,7 @@ var PZODT;
         } if (relevant.reduce((sum, f) => sum + f.size, 0) > PZODT.MAX_MEDIA_BYTES) {
             this.mediaFailure('The selected media folder exceeds the browser safety limit.');
             return false;
-        } const oldSignature = this.mediaReadySignature, list = this.importer.scan(relevant), select = el('datasetSelect'); select.replaceChildren(); for (const d of list) {
-            const o = document.createElement('option');
-            o.value = d.id;
-            o.textContent = `${d.label} · ${d.headers} headers / ${d.packs} lotpacks`;
-            select.appendChild(o);
-        } if (!list.length) {
-            const o = document.createElement('option');
-            o.value = '';
-            o.textContent = 'No map dataset found';
-            select.appendChild(o);
-        } if (oldSignature !== this.importer.mediaSignature)
+        } const oldSignature = this.mediaReadySignature, list = this.importer.scan(relevant); this.mediaMode = 'local'; this.onlineMedia = null; this.populateDatasets(list); if (oldSignature !== this.importer.mediaSignature)
             this.worldMapCache.clear(); if (oldSignature && oldSignature !== this.importer.mediaSignature) {
             this.tileDefs.clear();
             this.classificationCache.clear();
@@ -3162,20 +3489,20 @@ var PZODT;
             return false;
         } }
         updateLoadMode() { const m = el('loadMode').value; el('marginRow').classList.toggle('hidden', m !== 'building'); el('areaRow').classList.toggle('hidden', m !== 'area'); this.syncWorldMapPreview(); }
-        updateWorldMapChoiceUi() { const ds = el('datasetSelect').value, file = ds ? this.importer.worldMapFile(ds) : null, ready = !!this.mediaReadySignature && !!ds, btn = el('chooseFromMapBtn'), hint = el('mapChoiceHint'); btn.disabled = !ready || !file; btn.textContent = 'Choose from Map…'; hint.textContent = !ready ? 'Choose and index the media folder first.' : file ? 'Uses the selected dataset’s local worldmap.xml; nothing is uploaded.' : 'No worldmap.xml was found for this map dataset.'; }
+        updateWorldMapChoiceUi() { const ds = el('datasetSelect').value, file = ds ? this.importer.worldMapFile(ds) : null, ready = !!this.mediaReadySignature && !!ds, btn = el('chooseFromMapBtn'), hint = el('mapChoiceHint'); btn.disabled = !ready || !file; btn.textContent = 'Choose from Map…'; hint.textContent = !ready ? 'Choose and index the media folder first.' : file ? (this.mediaMode === 'hosted' ? 'Downloads the selected online world map preview on demand.' : 'Uses the selected dataset’s local worldmap.xml; nothing is uploaded.') : 'No worldmap.xml was found for this map dataset.'; }
         syncWorldMapPreview() { this.worldMapPicker.setPreview(el('loadMode').value, +el('areaW').value, +el('areaH').value); }
         updateWorldMapSelection(x, y) { el('worldMapSelection').textContent = `Selected ${x}, ${y}`; }
         async openWorldMapPicker() { const ds = el('datasetSelect').value, file = ds ? this.importer.worldMapFile(ds) : null, btn = el('chooseFromMapBtn'), hint = el('mapChoiceHint'); if (!file) {
             this.updateWorldMapChoiceUi();
             return;
-        } btn.disabled = true; btn.textContent = 'Loading Map…'; hint.textContent = 'Parsing local worldmap.xml…'; try {
+        } btn.disabled = true; btn.textContent = 'Loading Map…'; hint.textContent = this.mediaMode === 'hosted' ? 'Downloading and checking online map preview…' : 'Parsing local worldmap.xml…'; try {
             let pending = this.worldMapCache.get(ds);
             if (!pending) {
                 pending = PZODT.WorldMapOverview.fromFile(file);
                 this.worldMapCache.set(ds, pending);
             }
             const data = await pending, rawX = +el('worldX').value, rawY = +el('worldY').value, x = Number.isFinite(rawX) ? Math.round(rawX) : Math.round((data.bounds.x0 + data.bounds.x1) / 2), y = Number.isFinite(rawY) ? Math.round(rawY) : Math.round((data.bounds.y0 + data.bounds.y1) / 2), d = el('worldMapDialog');
-            el('worldMapStatus').textContent = `${data.features.length.toLocaleString()} local vector features · drag to pan · mouse wheel to zoom · click to choose a location.`;
+            el('worldMapStatus').textContent = `${data.features.length.toLocaleString()} vector features · drag to pan · mouse wheel to zoom · click to choose a location.`;
             el('worldMapHover').textContent = 'Hover —';
             this.updateWorldMapSelection(x, y);
             if (!d.open)
@@ -3193,7 +3520,7 @@ var PZODT;
         } }
         useWorldMapLocation() { el('worldX').value = String(this.worldMapPicker.selectedX); el('worldY').value = String(this.worldMapPicker.selectedY); el('loadStatus').textContent = `Selected World ${this.worldMapPicker.selectedX}, ${this.worldMapPicker.selectedY} from the local map.`; el('worldMapDialog').close(); }
         async ensureMediaReady(progress) { if (this.mediaReadySignature === this.importer.mediaSignature && this.mediaReadySignature) {
-            progress('Media library already indexed — reusing cached tiles, .pack textures and .tiles properties.');
+            progress(this.mediaMode === 'hosted' ? 'Online media index ready — reading requested map files.' : 'Media library already indexed — reusing cached tiles, .pack textures and .tiles properties.');
             return;
         } progress('Indexing local media assets…'); const defs = this.tileDefs.loadFiles(this.importer.tileDefFiles(), progress), expected = defs.then(() => (name) => this.tileDefs.tilesetCount(name)), assets = this.assets.loadMediaFiles(this.importer.assetFiles(), progress, expected), results = await Promise.allSettled([assets, defs]); if (results[0].status === 'rejected')
             throw results[0].reason; if (results[1].status === 'rejected')
@@ -3210,6 +3537,10 @@ var PZODT;
             await this.ensureMediaReady(progress);
             const r = await this.importer.importLocation({ datasetId: ds, x: Math.round(x), y: Math.round(y), mode, margin: Math.max(0, margin | 0), areaWidth: Math.max(1, aw | 0), areaHeight: Math.max(1, ah | 0) }, progress);
             this.map = r.map;
+            if (this.onlineMedia) {
+                this.map.properties['pzodt.assetDataset'] = this.onlineMedia.datasetId;
+                this.map.properties['pzodt.gameVersion'] = this.onlineMedia.gameVersion;
+            }
             this.history = new PZODT.History();
             this.renderer.mapReplaced();
             this.dynamicHoverKey = this.dynamicWallRoomKey = '';
@@ -3249,7 +3580,8 @@ var PZODT;
             this.editor.history = this.history;
             this.refreshAll();
             this.renderer.center();
-            this.setStatus('JSON project opened. Load the same media folder if textures are not currently indexed.');
+            const savedDataset = this.map.properties['pzodt.assetDataset'];
+            this.setStatus(savedDataset && this.onlineMedia?.datasetId !== savedDataset ? 'JSON project opened. The design uses media ' + savedDataset + '; different media may have missing or changed sprites.' : 'JSON project opened. Load matching media if textures are not currently indexed.');
         }
         catch (err) {
             this.setStatus(`JSON error: ${String(err.message || err)}`);
@@ -3322,7 +3654,7 @@ var PZODT;
             o.textContent = n;
             this.tilesetSelect.appendChild(o);
         } if ([...this.tilesetSelect.options].some(o => o.value === old))
-            this.tilesetSelect.value = old; this.assetSummary.textContent = this.assets.assets.size ? `${this.assets.assets.size.toLocaleString()} sprites · ${this.tileDefs.props.size.toLocaleString()} tile definitions${this.mediaReadySignature && !el('datasetSelect').value ? ' · Map files missing — choose full media folder.' : ''}` : 'Choose the Project Zomboid media folder to index the media library.'; }
+            this.tilesetSelect.value = old; this.assetSummary.textContent = this.assets.assets.size ? `${this.onlineMedia ? 'Online · ' + this.onlineMedia.gameVersion + ' · ' : ''}${this.assets.assets.size.toLocaleString()} sprites · ${this.tileDefs.props.size.toLocaleString()} tile definitions${this.mediaReadySignature && !el('datasetSelect').value ? ' · Map files missing — choose matching media.' : ''}` : 'Choose the Project Zomboid media folder to index the media library.'; }
         renderTiles() {
             if (this.assetTab === 'furniture')
                 return;

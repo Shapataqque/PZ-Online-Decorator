@@ -5,8 +5,10 @@ const testRequire=process.env.PZ_TEST_MODULES?require('node:module').createRequi
 const puppeteer=testRequire('puppeteer-core');
 const chromiumModule=testRequire('@sparticuz/chromium'),chromium=chromiumModule.default||chromiumModule;
 const root=process.cwd();
+const {makeFixture}=require('./hosted-fixture.cjs');let hostedFixture=null;const hostedRequests=[];
 const srv=http.createServer((req,res)=>{
   const u=new URL(req.url,'http://localhost'),f=path.join(root,u.pathname==='/'?'index.html':u.pathname);
+  if(hostedFixture?.files.has(u.pathname)){hostedRequests.push(u.pathname);res.writeHead(200);res.end(hostedFixture.files.get(u.pathname));return;}
   if(!f.startsWith(root+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){res.writeHead(404);res.end();return;}
   const ext=path.extname(f),mime={'.html':'text/html','.css':'text/css','.js':'application/javascript'}[ext]||'application/octet-stream';
   res.writeHead(200,{'Content-Type':mime});fs.createReadStream(f).pipe(res);
@@ -20,7 +22,7 @@ const srv=http.createServer((req,res)=>{
     page.on('pageerror',e=>errors.push(String(e)));
     await page.evaluateOnNewDocument(()=>{try{localStorage.setItem('pzodt.tutorialSeen','1')}catch{}});
     await page.goto('http://127.0.0.1:'+srv.address().port+'/',{waitUntil:'load'});
-    await page.waitForFunction(()=>!!window.pzOnlineDecorationTool,{timeout:15000});
+    await page.waitForFunction(()=>!!window.pzOnlineDecorationTool&&!window.pzOnlineDecorationTool.mediaBusy,{timeout:15000});
     const debugMode=await page.evaluate(()=>{const a=window.pzOnlineDecorationTool,old=a.editor.tool;a.editor.setTool('debug');const selected=a.editor.tool==='debug';a.editor.setTool(old);return {configured:window.PZODT_RELEASE_CONFIG.devTools===true,selected,button:!!document.querySelector('[data-tool=debug]'),audit:!!document.querySelector('#exportFilterAuditBtn')};});
     assert.equal(debugMode.selected,debugMode.configured,'debug tool gate');
     assert.equal(debugMode.button,debugMode.configured,'debug UI only on dev');
@@ -101,6 +103,16 @@ const srv=http.createServer((req,res)=>{
     result=await loadFixture('wrong');assert.equal(result.state,'error');assert.equal(result.loadDisabled,false,'valid old media stays available after wrong folder');await page.click('#mediaResultOkBtn');
     result=await loadFixture('broken');assert.equal(result.state,'error');assert.equal(result.loadDisabled,true);await page.click('#mediaResultOkBtn');
     assert.equal(errors.length,0,errors.join('\n'));
+    if(debugMode.configured&&await page.evaluate(()=>!!window.PZODT_RELEASE_CONFIG.hostedMediaManifest)){
+      hostedFixture=makeFixture();const p2=await browser.newPage();p2.on('pageerror',e=>errors.push(String(e)));
+      await p2.evaluateOnNewDocument(()=>localStorage.setItem('pzodt.tutorialSeen','1'));
+      await p2.goto('http://127.0.0.1:'+srv.address().port+'/',{waitUntil:'load'});
+      await p2.waitForFunction(()=>window.pzOnlineDecorationTool?.mediaReadySignature.startsWith('hosted:')&&!window.pzOnlineDecorationTool.mediaBusy,{timeout:15000});
+      assert(!hostedRequests.some(p=>p.endsWith('.lotpack')||p.endsWith('.lotheader')), 'map loaded only on demand');
+      const online=await p2.evaluate(async()=>{const a=window.pzOnlineDecorationTool,asset=a.assets.asset('floors_hosted_test_0'),b=await a.assets.bitmap(asset.sourceId);document.querySelector('#worldX').value='0';document.querySelector('#worldY').value='0';document.querySelector('#areaW').value='1';document.querySelector('#areaH').value='1';await a.loadLocation();return {width:b.width,height:b.height,tile:a.map.stack(0,0,0)[0],dataset:a.map.properties['pzodt.assetDataset']};});
+      assert.equal(online.width,64);assert.equal(online.height,128);assert.equal(online.tile,hostedFixture.name);assert.equal(online.dataset,'synthetic-r1');assert(hostedRequests.some(p=>p.endsWith('.lotpack')));
+      await p2.close();assert.equal(errors.length,0,errors.join('\n'));console.log('PASS: Chromium automatic online startup, real PNG decode, lazy map import and version stamp');
+    }
     console.log('PASS: Chromium WebGL startup, Building filters, sticky search, pagination, search, selection, unavailable appearances, stack modal, Undo/Redo, JSON validation, Picker deduplication, media success/partial/error dialogs');
   }finally{if(browser)await browser.close();srv.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

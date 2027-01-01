@@ -25,11 +25,12 @@
 **Goal:** open the website and design with the authorized original game visuals and map without choosing a local media folder. High implementation and data-hosting complexity.
 
 - [ ] Establish permission/provenance for the exact original files the owner supplies, permitted hosting/distribution conditions, and supported game versions. No unauthorized game data or third-party scraping.
-- [ ] Design versioned manifests, stable asset names, texture/source indexes, integrity checks and version-specific map dataset indexes.
-- [ ] Implement a hosted provider using the same catalog/renderer contract, loading permitted asset data on demand with bounded caching and errors/fallback.
-- [ ] Implement hosted original map data access and region/chunk request workflow, with location picker, world import and blank editor working without manual media selection.
+- [x] Implement initial versioned manifests, stable asset names, texture/source indexes, integrity checks and version-specific map dataset indexes.
+- [x] Initial hosted provider: lazy verified textures, bounded CPU cache and local-media fallback; synthetic-data validation. Real game data and GPU/performance benchmarking remain pending.
+- [x] Initial hosted map access: lazy lotheader/lotpack and world-map preview retrieval; offline packager.
+- [ ] Validate actual authorized game formats, full map coverage and visual imports on hosted storage.
 - [ ] Benchmark storage, transfer, cache-hit rate, cold/warm startup, request counts and Cloudflare costs; pick hosting architecture and budget with owner before deployment.
-- [ ] Keep the local-media workflow available for alternate versions and mods; isolate versions and local permissions.
+- [x] Retain local-media fallback and version-stamped projects; wider alternate-version/mod testing remains pending.
 - [ ] Simplify onboarding and Getting Started, validate no-manual-media flow and release once texture and map access both work.
 - [ ] Relaunch: announce instant access on Reddit/Discord, reinforce search visibility and measure actual usage.
 

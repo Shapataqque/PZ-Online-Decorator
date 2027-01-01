@@ -14,7 +14,7 @@ namespace PZODT {
   const wmIntersects=(a:WorldMapBounds,b:WorldMapBounds)=>a.x0<=b.x1&&a.x1>=b.x0&&a.y0<=b.y1&&a.y1>=b.y0;
   export class WorldMapOverview {
     features:WorldMapFeature[]=[];bounds:WorldMapBounds={x0:0,y0:0,x1:1,y1:1};private buckets=new Map<string,number[]>();
-    static async fromFile(file:File):Promise<WorldMapOverview>{if(file.size<16)throw new Error('worldmap.xml is empty.');if(file.size>96*1024*1024)throw new Error('worldmap.xml is larger than the 96 MiB safety limit.');return WorldMapOverview.parse(await file.text());}
+    static async fromFile(file:MediaReadFile):Promise<WorldMapOverview>{if(file.size<16)throw new Error('worldmap.xml is empty.');if(file.size>96*1024*1024)throw new Error('worldmap.xml is larger than the 96 MiB safety limit.');return WorldMapOverview.parse(await file.text());}
     static parse(text:string):WorldMapOverview{
       const map=new WorldMapOverview(),tagRe=/<\/?(?:cell|feature|coordinates|point|property)\b[^>]*>/gi;let cx=0,cy=0,kind:WorldMapKind|null=null,rings:WorldMapPoint[][]=[],cur:WorldMapPoint[]=[];let m:RegExpExecArray|null;
       const finishRing=()=>{if(cur.length){rings.push(cur);cur=[];}};

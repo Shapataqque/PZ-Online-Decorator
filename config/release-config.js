@@ -1,4 +1,5 @@
 window.PZODT_RELEASE_CONFIG = Object.freeze({
-  devTools: false,
+  devTools: true,
+  hostedMediaManifest: "/hosted-media/manifest.json",
   supportUrl: "https://buymeacoffee.com/shakunetsu"
 });

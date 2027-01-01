@@ -6,7 +6,7 @@
 namespace PZODT {
   interface SheetRecord{name:string;file:File;path:string;scale:number;width:number;height:number;indexed:boolean;sourceId?:string;}
   export class AssetManager implements AssetProvider{
-    assets=new Map<string,AssetRef>();sources=new Map<string,ImageSourceRecord>();sheets=new Map<string,SheetRecord>();private byKey=new Map<string,AssetRef>();private tilesetStats=new Map<string,{count:number;maxScale:number}>();private imageBitmaps=new Map<string,Promise<ImageBitmap>>();private legacyTreeFamilies:AssetRef[][]|null=null;private sourceSeq=1;loadedFileKeys=new Set<string>();onChanged:()=>void=()=>{};
+    assets=new Map<string,AssetRef>();sources=new Map<string,ImageSourceRecord>();sheets=new Map<string,SheetRecord>();private byKey=new Map<string,AssetRef>();private tilesetStats=new Map<string,{count:number;maxScale:number}>();private imageBitmaps=new Map<string,Promise<ImageBitmap>>();private legacyTreeFamilies:AssetRef[][]|null=null;private sourceSeq=1;private remoteSources=new Map<string,{source:HostedSource;client:HostedMediaClient}>();private remoteBitmaps=new Map<string,number>();private remoteBitmapBytes=0;onHostedError:(message:string)=>void=()=>{};loadedFileKeys=new Set<string>();onChanged:()=>void=()=>{};
     fileKey(f:File):string{const p=((f as any).webkitRelativePath||f.name).replace(/\\/g,'/');return `${p}|${f.size}|${f.lastModified}`;}
     addImageSource(label:string,blob:Blob,w:number,h:number):string{const id=`src-${this.sourceSeq++}`,objectUrl=URL.createObjectURL(blob);this.sources.set(id,{id,label,width:w,height:h,blob,objectUrl});return id;}
     private tileKey(name:string):string{const p=parseTileName(name);return `${p.tilesetName.toLowerCase()}:${p.tileIndex}`;}
@@ -15,8 +15,24 @@ namespace PZODT {
     asset(name:string):AssetRef|null{return this.assets.get(name)??this.byKey.get(this.tileKey(name))??null;}
     isLegacyTreePlaceholder(name:string):boolean{return /^vegetation_trees_01_\d+$/i.test(name);}
     resolveAsset(name:string,worldX=0,worldY=0):AssetRef|null{return this.isLegacyTreePlaceholder(name)?this.legacyTreeAsset(name,worldX,worldY):this.asset(name);}
-    async bitmap(sourceId:string):Promise<ImageBitmap>{let p=this.imageBitmaps.get(sourceId);if(p)return p;const s=this.sources.get(sourceId);if(!s)throw new Error('Missing source');if(s.width<1||s.height<1||s.width>16384||s.height>16384||s.width*s.height>64*1024*1024)throw new Error('Image dimensions exceed browser safety limits');p=createImageBitmap(s.blob);this.imageBitmaps.set(sourceId,p);return p;}
-    clear():void{for(const s of this.sources.values())URL.revokeObjectURL(s.objectUrl);this.assets.clear();this.sources.clear();this.sheets.clear();this.byKey.clear();this.tilesetStats.clear();this.imageBitmaps.clear();this.legacyTreeFamilies=null;this.loadedFileKeys.clear();this.onChanged();}
+    registerHosted(index:HostedIndex,client:HostedMediaClient):void{
+      const prefix='online-'+index.datasetId+':';for(const source of index.sources)this.remoteSources.set(prefix+source.id,{source,client});for(const asset of index.assets)this.addAsset({...asset,sourceId:prefix+asset.sourceId});
+    }
+    async bitmap(sourceId:string):Promise<ImageBitmap>{
+      let p=this.imageBitmaps.get(sourceId);if(p){const bytes=this.remoteBitmaps.get(sourceId);if(bytes!==undefined){this.remoteBitmaps.delete(sourceId);this.remoteBitmaps.set(sourceId,bytes);}return p;}
+      const local=this.sources.get(sourceId),remote=this.remoteSources.get(sourceId),s=local??remote?.source;if(!s)throw new Error('Missing source');
+      if(s.width<1||s.height<1||s.width>16384||s.height>16384||s.width*s.height>64*1024*1024)throw new Error('Image dimensions exceed browser safety limits');
+      p=(async()=>{const blob=local?.blob??new Blob([await remote!.client.read(remote!.source.file)],{type:'image/png'});const b=await createImageBitmap(blob);if(remote&&(b.width!==s.width||b.height!==s.height)){b.close();throw new Error('Hosted media: texture dimensions mismatch');}return b;})();
+      this.imageBitmaps.set(sourceId,p);
+      if(remote){
+        const bytes=s.width*s.height*4;this.remoteBitmaps.set(sourceId,bytes);this.remoteBitmapBytes+=bytes;
+        // Evict references rather than close bitmaps still in use by a preview or GPU upload.
+        while(this.remoteBitmapBytes>128*1024*1024&&this.remoteBitmaps.size>1){const oldest=this.remoteBitmaps.keys().next().value as string;this.remoteBitmapBytes-=this.remoteBitmaps.get(oldest)!;this.remoteBitmaps.delete(oldest);this.imageBitmaps.delete(oldest);}
+      }
+      void p.catch(err=>{if(this.imageBitmaps.get(sourceId)===p){this.imageBitmaps.delete(sourceId);const old=this.remoteBitmaps.get(sourceId);if(old!==undefined){this.remoteBitmapBytes-=old;this.remoteBitmaps.delete(sourceId);}}if(remote&&this.remoteSources.has(sourceId))this.onHostedError(String((err as Error).message||err));});
+      return p;
+    }
+    clear():void{for(const s of this.sources.values())URL.revokeObjectURL(s.objectUrl);this.assets.clear();this.sources.clear();this.remoteSources.clear();this.remoteBitmaps.clear();this.remoteBitmapBytes=0;this.sheets.clear();this.byKey.clear();this.tilesetStats.clear();this.imageBitmaps.clear();this.legacyTreeFamilies=null;this.loadedFileKeys.clear();this.onChanged();}
     dominantScale():number{let a=0,b=0,i=0;for(const x of this.assets.values()){x.scale>=2?b++:a++;if(++i>5000)break;}return b>a?2:1;}
     private frame(name:string,scale:number):{w:number;h:number}{let w=64,h=128,n=name.toUpperCase();if(n.includes('JUMBOXXL_')){w=448;h=512;}else if(n.includes('JUMBOXL_')){w=320;h=384;}else if(n.includes('JUMBO_')){w=192;h=256;}return{w:w*scale,h:h*scale};}
     private indexSheet(sh:SheetRecord):void{if(sh.indexed||!sh.width||!sh.height)return;const fr=this.frame(sh.name,sh.scale),cols=Math.floor(sh.width/fr.w),rows=Math.floor(sh.height/fr.h);if(cols<1||rows<1)return;const sid=this.addImageSource(sh.path,sh.file,sh.width,sh.height);sh.sourceId=sid;let id=0;for(let y=0;y<rows;y++)for(let x=0;x<cols;x++,id++)this.addAsset({name:`${sh.name}_${String(id).padStart(3,'0')}`,sourceId:sid,tilesetName:sh.name,tileIndex:id,sx:x*fr.w,sy:y*fr.h,sw:fr.w,sh:fr.h,frameW:fr.w,frameH:fr.h,offsetX:0,offsetY:0,scale:sh.scale});sh.indexed=true;}
@@ -26,7 +42,7 @@ namespace PZODT {
       for(const f of fresh)this.loadedFileKeys.add(this.fileKey(f));this.onChanged();return{png:pngs.length,packs:packs.length,skipped,pngSkipped};}
     private buildLegacyTreeFamilies():AssetRef[][]{if(this.legacyTreeFamilies)return this.legacyTreeFamilies;const names=['e_americanholly_1','e_canadianhemlock_1','e_virginiapine_1','e_riverbirch_1','e_cockspurhawthorn_1','e_dogwood_1','e_carolinasilverbell_1','e_yellowwood_1','e_easternredbud_1','e_redmaple_1','e_americanlinden_1'];this.legacyTreeFamilies=names.map(n=>[0,1,2,3].map(stage=>this.asset(`${n}_${stage}`)).filter((a):a is AssetRef=>!!a));return this.legacyTreeFamilies;}
     legacyTreeAsset(name:string,worldX:number,worldY:number):AssetRef|null{const p=parseTileName(name);if(p.tilesetName.toLowerCase()!=='vegetation_trees_01')return null;const families=this.buildLegacyTreeFamilies();if(!families.some(x=>x.length))return null;const soilRef=[[2,4,4,4,5,5,5,5,5,5,5],[1,1,2,2,2,4,4,4,4,4,4,4,4,4,4,5,5,5,5],[2,2,2,2,2,2,2,2,1,1,1,1,3,3,4,4,4,5],[1,7,7,7,9,9,9,9,9,9,9],[2,2,1,1,1,7,7,7,7,7,7,7,7,7,7,9,9,9,9],[1,1,1,1,1,1,1,1,2,2,2,2,3,3,7,7,7,9],[1,2,8,8,8,6,6,6,6,6,6,6,6],[1,1,2,2,3,8,8,8,8,8,8,8,8,8,8,6,6,6,6,6],[1,1,1,1,1,1,2,2,2,2,2,2,3,3,8,8,8,6],[3,10,10,10,11,11,11,11,11,11,11],[1,1,3,3,3,10,10,10,10,10,10,10,10,10,10,11,11,11,11],[1,1,1,1,2,2,2,2,3,3,3,3,3,3,3,3,10,10,10,11]];let h=(Math.imul(worldX|0,73856093)^Math.imul(worldY|0,19349663)^Math.imul((p.tileIndex|0)+1,83492791))>>>0;h^=h>>>13;h=Math.imul(h,1274126177)>>>0;const soil=h%soilRef.length,choices=soilRef[soil],familyIndex=choices[(h>>>8)%choices.length]-1,stage=2+(((h>>>16)%101)>=51?1:0);const family=families[familyIndex]??[];const exact=family.find(a=>a.tileIndex===stage);if(exact)return exact;for(const fallbackStage of [3,2,1,0]){const a=family.find(x=>x.tileIndex===fallbackStage);if(a)return a;}for(const alt of families){const a=alt.find(x=>x.tileIndex===stage)??alt.find(x=>x.tileIndex===3)??alt.find(x=>x.tileIndex===2);if(a)return a;}return null;}
-    hasSource(id:string):boolean{return this.sources.has(id);}
+    hasSource(id:string):boolean{return this.sources.has(id)||this.remoteSources.has(id);}
     catalogAssets():readonly AssetRef[]{return [...this.byKey.values()];}
     tilesetNames():string[]{const s=new Set<string>();for(const a of this.assets.values())s.add(a.tilesetName);return [...s].sort();}
     search(q:string,limit=600,extra?:(a:AssetRef)=>string):AssetRef[]{const out:AssetRef[]=[];for(const a of this.assets.values()){if(!q||searchMatches(`${a.name} ${a.tilesetName} ${extra?.(a)??''}`,q))out.push(a);}return out.sort((a,b)=>a.name.localeCompare(b.name)).slice(0,limit);}
